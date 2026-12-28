@@ -1,0 +1,4 @@
+description = "Tell the desktop when buildbot needs you"
+run = "/usr/bin/buildbot-notify"
+when = "every 30 minutes"
+needs-network = true

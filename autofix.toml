@@ -1,0 +1,81 @@
+# buildbot's automatic build fixes. These rules are built into buildbot; a
+# copy of this file at the `autofix_rules` path (/etc/buildbot/autofix.toml)
+# replaces them.
+#
+# When a build fails, buildbot checks the end of that attempt's log (where the
+# failure is) against these rules in order. The first rule whose pattern matches and that changes the build file
+# is applied, and the build runs again (up to a few fixes per build). A build
+# that then succeeds keeps the changes as a trim (buildbot-trim.patch) with each
+# fix's reason, and `buildbot status` lists it under "Handled by buildbot".
+#
+# Each rule:
+#   name              shown in the trim's reason
+#   match             regex over the failed attempt's log; $1 below is its
+#                     first capture group that matched
+#   except            captures to leave alone
+#   why               the reason written into the trim
+# and one action:
+#   build_flags       appended to CFLAGS and CXXFLAGS at the start of build()
+#   export            NAME=value, exported for the whole build file
+#   makedepend_file   a regex over the repos' file lists; the package with such a file
+#                     becomes a makedepend (and a dependency too, when the
+#                     built package links its libraries)
+#
+# Delete rules you don't want; an empty file (or none) turns this off.
+
+# A newer compiler warns where the old one didn't, and the package builds
+# with -Werror. Warnings that usually mean a real bug or a security problem
+# stay errors.
+[[rule]]
+name = "warning-made-fatal"
+match = '\[-Werror=([A-Za-z0-9_-]+)=?\]|\[-Werror,-W([A-Za-z0-9_-]+)\]'
+except = [
+  "format-security",
+  "format-overflow",
+  "implicit-function-declaration",
+  "implicit-int",
+  "incompatible-pointer-types",
+  "int-conversion",
+  "return-mismatch",
+  "return-type",
+  "declaration-missing-parameter-type",
+]
+why = "a newer compiler raises the $1 warning and the build treats warnings as errors; keep it a warning"
+build_flags = "-Wno-error=$1"
+
+# CMake 4 refuses projects that declare compatibility with CMake < 3.5.
+[[rule]]
+name = "old-cmake"
+match = 'Compatibility with CMake < 3\.5 has been removed'
+why = "the project's CMake files predate CMake 3.5, which CMake 4 no longer accepts"
+export = "CMAKE_POLICY_VERSION_MINIMUM=3.5"
+
+# pkg-config (autotools, meson, CMake) can't find a library. Only the fatal
+# forms: optional checks print "found: NO" too.
+[[rule]]
+name = "missing-library"
+match = '''No package '([^']+)' found|Package '([^']+)'(?:, required by '[^']*',)? not found|ERROR: Dependency "([^"]+)" not found'''
+why = "the build needs $1, which the build file doesn't list"
+makedepend_file = 'usr/(lib|share)/pkgconfig/$1\.pc'
+
+# CMake's find_package can't find a REQUIRED package. A fatal miss is indented
+# under "CMake Error"; an optional one prints "-- Could NOT find X".
+[[rule]]
+name = "missing-cmake-package"
+match = '(?m)^  Could NOT find ([A-Za-z0-9_]+)|By not providing "Find([A-Za-z0-9_]+)\.cmake"'
+why = "the build needs CMake package $1, which the build file doesn't list"
+makedepend_file = 'usr/(lib|share)/cmake/[^/]+/$1(Config|-config)\.cmake'
+
+# A header from another package is missing.
+[[rule]]
+name = "missing-header"
+match = 'fatal error: ([A-Za-z0-9_./+-]+\.h(?:pp)?): No such file or directory'
+why = "the build includes $1, whose package the build file doesn't list"
+makedepend_file = 'usr/include/$1'
+
+# A program the build runs is missing.
+[[rule]]
+name = "missing-program"
+match = '''([A-Za-z0-9_.+-]+): command not found|make(?:\[\d+\])?: ([A-Za-z0-9_.+-]+): No such file or directory|Program '([^']+)' not found'''
+why = "the build runs $1, whose package the build file doesn't list"
+makedepend_file = 'usr/bin/$1'

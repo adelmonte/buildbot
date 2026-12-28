@@ -1,0 +1,15 @@
+# Tell the buildbot server about installs and removals, so it can drop packages
+# no client has any more. Install as /etc/native/hooks/buildbot-track.hook and
+# replace USER with the account whose SSH key reaches the server.
+# Runs in the background, so native doesn't wait; offline it just fails.
+# nsenter: runs it in the system's network namespace, whatever the hook gets.
+[Trigger]
+Operation = Install
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Telling the buildbot server what changed...
+When = PostTransaction
+Exec = /bin/sh -c 'setsid -f nsenter -t 1 -n runuser -u USER -- buildbot track >/dev/null 2>&1 </dev/null'

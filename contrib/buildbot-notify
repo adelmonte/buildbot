@@ -1,0 +1,31 @@
+#!/bin/sh
+# A desktop notification for each thing buildbot newly needs a person for
+# (`buildbot needs`), taken down again when buildbot no longer needs it. Run by
+# schedule-daemon for every user; on a client buildbot asks the build server.
+state="${XDG_STATE_HOME:-$HOME/.local/state}/buildbot-needs"
+mkdir -p "$(dirname "$state")"
+touch "$state"
+now=$(buildbot --color=never needs 2>/dev/null) || exit 0
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bus}"
+call() {
+    method=$1
+    shift
+    gdbus call --session --dest org.freedesktop.Notifications \
+        --object-path /org/freedesktop/Notifications \
+        --method "org.freedesktop.Notifications.$method" "$@" 2>/dev/null
+}
+# The state file holds "<notification id> <line>" for each need shown.
+new=$(mktemp)
+while read -r id line; do
+    if printf '%s\n' "$now" | grep -qxF -- "$line"; then
+        printf '%s %s\n' "$id" "$line" >> "$new"
+    else
+        call CloseNotification "$id" >/dev/null
+    fi
+done < "$state"
+printf '%s\n' "$now" | grep -v '^$' | while IFS= read -r line; do
+    cut -d' ' -f2- "$new" | grep -qxF -- "$line" && continue
+    id=$(call Notify buildbot 0 "" "buildbot needs you" "$line" '[]' '{}' 'int32 -1' | tr -dc '0-9 ' | awk '{print $2}')
+    printf '%s %s\n' "${id:-0}" "$line" >> "$new"
+done
+mv "$new" "$state"

@@ -1,0 +1,10 @@
+# init-sv service for the buildbot daemon (the package installs it in
+# /usr/lib/supervisor; enable it with `svctrl enable buildbot`).
+description = "buildbot package builder"
+run = "ionice -c 3 /usr/bin/buildbot daemon"
+nice = 10
+needs = ["network"]
+after = ["nginx"]
+restart = "on-failure"
+restart-delay = 60
+log = "file"

@@ -1,0 +1,15 @@
+# systemd unit for the buildbot daemon (build server).
+[Unit]
+Description=buildbot package builder
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/buildbot daemon
+Restart=on-failure
+RestartSec=60
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

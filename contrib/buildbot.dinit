@@ -1,0 +1,6 @@
+# dinit service for the buildbot daemon: copy to /etc/dinit.d/buildbot
+type = process
+command = /usr/local/bin/buildbot daemon
+logfile = /var/log/buildbot.log
+restart = true
+depends-on = network.target

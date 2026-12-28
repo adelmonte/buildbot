@@ -1,0 +1,107 @@
+# /etc/buildbot.toml — every setting is optional; these are the defaults.
+# The daemon reads it again before every cycle.
+#
+# This file is for the build server. A client has no /etc/buildbot.toml: its
+# settings go in /etc/native.toml, in a [buildbot] section:
+#   [buildbot]
+#   server = "user@buildserver"
+#   remote_command = "sudo buildbot"
+# and, to stop `buildbot track` sending this machine's package list:
+#   track_installed = false
+
+
+data_dir = "/var/lib/buildbot"
+repo_name = "buildbot"
+build_user = "buildbot"
+
+# The client CPU (the machine you install on), as gcc names it: x86-64-v3
+# runs nearly everywhere; pantherlake, znver4... for one machine's CPU.
+march = "x86-64-v3"
+# rust_target_cpu = ""         # empty = same as march
+
+# Can the build server run code built for march? An older server can't run a
+# newer client's: then test suites are skipped, and the packages below are
+# built for a CPU level both machines can run, because other builds execute them.
+host_can_run_target = true
+host_march = "x86-64-v3"
+# host_tools = ["gcc", "glibc", "binutils", "python", "perl", "make", "cmake", ...]
+# host_tools_march = ""        # their -march in the clients' repo; empty = host_march
+
+# host_repo = false            # buildbot-host: host_march builds of what the build chroot installs
+# host_system = false          # with host_repo: buildbot-host is also this server's own system
+# host_packages = "/etc/buildbot-host-packages"   # names the server should have, one per line
+
+# Every new version of these goes through staging (minor bumps break dependents).
+# always_stage = ["python", "perl", "ruby", "lua*", "ocaml", "ghc", "boost"]
+
+opt_level = "-O3"              # or "-O2" (a few packages miscompile with -O3)
+goamd64 = "v3"                 # Go's CPU level; "" leaves Go alone
+extra_cflags = ""              # e.g. for old C code that newer GCC rejects:
+# extra_cflags = "-Wno-error=incompatible-pointer-types -Wno-error=discarded-qualifiers -Wno-error=implicit-function-declaration"
+log_retention_days = 30
+
+makeflags = ""                 # empty = -j<cpus>, with max_load
+parallel_builds = 1            # packages built at once, each in its own chroot copy;
+                               # one waits for what it needs, `alone` ones build by themselves
+max_load = 0.0                 # make -l: no new compiler jobs above this load (0 = no limit)
+build_hours = ""               # e.g. "22:00-07:00" (local time): the daemon starts builds only
+                               # then; empty = any time. A running build always finishes,
+                               # release checks keep running, commands run by hand ignore it
+hub_updates = false            # list newer revisions of packages added from a hub; never taken without `buildbot add <page>`
+tree_upstream = ""             # the official tree, https://... or a local directory: its changes come into
+                               # the packages taken from it, and are built without asking (README:
+                               # "Following the official tree"); empty = nothing is followed
+tree_key = ""                  # the public OpenPGP key file it is signed with; empty = whoever
+                               # can push to it is trusted
+maintainer = ""                # `buildbot new`: the name on the "# Maintainer:" line; empty = no line
+on_battery = "build"           # "wait": the daemon starts no build while on battery
+                               # (a running one finishes; commands run by hand ignore it)
+tmpfs_builds = ""              # e.g. "10G": each build starts in this much RAM, which
+                               # grows while 8G stays free; one that fills it goes to disk
+compiler_cache = false         # ccache for C/C++, sccache for Rust, in <data_dir>/cache
+compiler_cache_size = "50G"
+mold = false                   # link with mold; a failed link builds again with ld
+first_builds = true            # packages that need each other: build one without the other first
+                               # (its build file's bootstrap_without), then again in full
+distcc_hosts = []           # e.g. ["xps/8", "mini:3632"]: machines running distccd that take
+                               # C/C++ compiles, /N at once each (4 without); see HOW-IT-WORKS
+package_build = "/usr/bin/package-build"  # runs every build: copied into each build's chroot
+package_ids_start = 3000000    # 65536 ids from here own a package's files while it's packed
+keep_versions = 3
+dropped_retention_days = 14    # then delete files of dropped packages and unused sources
+check_interval_secs = 3600
+
+silence_timeout_secs = 14400   # kill a build with no output for 4h
+build_timeout_secs = 0         # total limit; 0 = none (chromium can take long)
+
+release_check_concurrency = 4  # upstream checks at once; ftp.gnu.org throttles above ~4
+release_check_alert_days = 3   # a release check failing this many days is listed under "Needs you"; 0 = never
+# release_check_keyfile = "/etc/buildbot-release-check-keys.toml"   # TOML: [keys] github = "<token>"
+
+keyservers = ["hkps://keyserver.ubuntu.com", "hkps://keys.openpgp.org"]
+sign = true
+
+# What `buildbot toolchain` rebuilds and smoke-tests, in this order.
+toolchain = ["linux-api-headers", "glibc", "binutils", "gcc"]
+
+# How the build chroot reaches buildbot's own repo. Empty = the repo directory as
+# file://. Or a URL, e.g. the nginx one:
+# chroot_repo_server = "http://127.0.0.1:8081/buildbot"
+
+# What every build chroot gets: chroot_base (the tree package that brings
+# the build tools) and chroot_with.
+# chroot_base = "base-devel"
+# chroot_with = []
+
+# The build chroot is set up and updated by native, run here on the build
+# host with --root. native must run on this machine's CPU (an x86-64-v3 build
+# for most servers). Give a full path if it isn't on PATH.
+# native = "native"
+
+# Tables come last: a key after a [table] line belongs to that table.
+
+# More settings for the chroot's /etc/native.toml, over buildbot's own.
+# [chroot_native]
+# stand_in = { systemd = [] }  # a build that asks for systemd goes on without it
+# prefer = ["rust"]            # take rust when several packages provide cargo
+#                              # (after these, what the clients have installed)
