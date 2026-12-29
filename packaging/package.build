@@ -12,7 +12,7 @@ depends=('glibc' 'libgcc' 'native' 'package-build' 'bubblewrap' 'util-linux' 'li
 optdepends=('nginx: serve the repo to clients')
 makedepends=('cargo')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('892d79c4dc4ba197741253a979c75aa347306835449534795e9f22de8ab1bb37')
 options=('!lto')
 
 prepare() {
