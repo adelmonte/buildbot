@@ -80,7 +80,7 @@ pub fn run(o: &Opts) -> Result<PathBuf> {
     if bin && !matches!(site, Site::GitHub { .. } | Site::Download) {
         bail!("--type bin takes a GitHub project (its release downloads) or a direct download link");
     }
-    let p = match site {
+    let mut p = match site {
         Site::GitHub { owner, repo } => from_github(&owner, &repo, v, bin)?,
         Site::GitLab { host, path } => from_gitlab(&host, &path, v)?,
         Site::Gitea { host, owner, repo } => from_gitea(&host, &owner, &repo, v)?,
@@ -102,6 +102,12 @@ pub fn run(o: &Opts) -> Result<PathBuf> {
         (None, Some(k)) => k.to_string(),
         (None, None) => detect(&listing, &top).with_context(|| format!("couldn't tell what builds it; pass --type ({})", KINDS.join(", ")))?,
     };
+    // A forge's guess can't tell GPL-3.0-only from -or-later; Cargo.toml says which.
+    if kind == "rust"
+        && let Some(l) = util::output(Command::new("bsdtar").arg("-xOf").arg(&file).arg(format!("{top}/Cargo.toml"))).ok().and_then(|c| cargo_license(&c))
+    {
+        p.license = l;
+    }
     let _ = std::fs::remove_file(&file);
     // The source directory, with the version as $pkgver where it appears.
     let raw = p.pkgver.replace('_', "-");
@@ -464,6 +470,13 @@ fn from_url(url: &str, version: Option<&str>) -> Result<Project> {
 }
 
 /// What builds a source tree, from the files at its top.
+/// The SPDX expression a Cargo.toml gives as its package's (or workspace's) license.
+fn cargo_license(cargo: &str) -> Option<String> {
+    let t: toml::Table = cargo.parse().ok()?;
+    let l = t.get("package").and_then(|p| p.get("license")).and_then(|l| l.as_str()).or_else(|| t.get("workspace")?.get("package")?.get("license")?.as_str())?;
+    (!l.is_empty() && l.len() < 80).then(|| l.to_string())
+}
+
 fn detect(listing: &str, top: &str) -> Option<String> {
     let has = |f: &str| listing.lines().any(|l| l.trim_end_matches('/') == format!("{top}/{f}"));
     let kind = if has("Cargo.toml") {
@@ -745,6 +758,14 @@ mod tests {
 
         assert!(run(&opts("baz", Some("gone"), None)).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn license_from_cargo() {
+        assert_eq!(cargo_license("[package]\nname = \"a\"\nlicense = \"GPL-3.0-or-later\"\n").as_deref(), Some("GPL-3.0-or-later"));
+        assert_eq!(cargo_license("[workspace.package]\nlicense = \"MIT OR Apache-2.0\"\n").as_deref(), Some("MIT OR Apache-2.0"));
+        assert_eq!(cargo_license("[package]\nlicense.workspace = true\n"), None);
+        assert_eq!(cargo_license("[package]\nname = \"a\"\n"), None);
     }
 
     #[test]
