@@ -162,6 +162,9 @@ enum Cmd {
         /// Stay at this commit or tag (implies --git; see `buildbot unpin`)
         #[arg(long, conflicts_with = "pkgver")]
         commit: Option<String>,
+        /// Show the build file, let you edit it, and put it in the tree when you say yes; nothing is left here
+        #[arg(long, conflicts_with = "into")]
+        add: bool,
     },
     /// Take the official tree's changes to a package, and settle the ones that wait
     ///
@@ -609,11 +612,24 @@ fn real_main() -> Result<()> {
     if let Cmd::Completions = &cli.cmd {
         return write_completions();
     }
-    if let Cmd::New { name, url, kind, pkgver, into, git, branch, commit } = &cli.cmd {
-        let opts = new::Opts { name: name.clone(), url: url.clone(), kind: kind.clone(), version: pkgver.clone(), git: *git || branch.is_some() || commit.is_some(), branch: branch.clone(), commit: commit.clone(), into: into.clone().unwrap_or_else(new::default_into), maintainer: Config::load(&cli.config).map(|c| c.maintainer).unwrap_or_default() };
+    if let Cmd::New { name, url, kind, pkgver, into, git, branch, commit, add } = &cli.cmd {
+        if *add && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            bail!("--add asks before adding, and there is no terminal to ask on: leave it out and run `buildbot add` yourself");
+        }
+        let scratch = std::env::temp_dir().join(format!("buildbot-new-add-{}", std::process::id()));
+        let into = if *add { scratch.clone() } else { into.clone().unwrap_or_else(new::default_into) };
+        let opts = new::Opts { name: name.clone(), url: url.clone(), kind: kind.clone(), version: pkgver.clone(), git: *git || branch.is_some() || commit.is_some(), branch: branch.clone(), commit: commit.clone(), into, maintainer: Config::load(&cli.config).map(|c| c.maintainer).unwrap_or_default() };
         let dir = new::run(&opts)?;
-        println!("written: {}\nread it, then: buildbot add {}", util::build_file(&dir).display(), dir.display());
-        return Ok(());
+        if !*add {
+            println!("written: {}\nread it, then: buildbot add {}", util::build_file(&dir).display(), dir.display());
+            return Ok(());
+        }
+        let added = new::review_and_add(&dir, &cli.config, &cli.native_config);
+        match &added {
+            Ok(true) | Ok(false) => util::remove_dir(&scratch)?,
+            Err(_) => eprintln!("buildbot: the build file is kept in {}", dir.display()),
+        }
+        return added.map(|_| ());
     }
     let cfg = Config::load(&cli.config)?.with_client(&cli.native_config)?;
     queue::set_config(cli.config.clone());

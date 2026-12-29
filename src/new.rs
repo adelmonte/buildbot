@@ -784,6 +784,40 @@ mod tests {
     }
 }
 
+/// `new --add`: show the build file, open it in the editor as often as asked,
+/// and put the directory in the tree with `buildbot add` once the answer is yes.
+pub fn review_and_add(dir: &Path, config: &Path, native_config: &Path) -> Result<bool> {
+    use std::io::Write;
+    let file = util::build_file(dir);
+    loop {
+        println!("\n{}", std::fs::read_to_string(&file)?);
+        print!("Add it to the tree? [y/N/e to edit] ");
+        std::io::stdout().flush()?;
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        match line.trim().to_lowercase().as_str() {
+            "e" | "edit" => {
+                let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "vi".into());
+                let ok = Command::new("sh").arg("-c").arg(format!("{editor} \"$1\"")).arg("sh").arg(&file).status().context("couldn't start the editor ($VISUAL, $EDITOR)")?;
+                if !ok.success() {
+                    bail!("the editor ended with {ok}");
+                }
+            }
+            "y" | "yes" => break,
+            _ => {
+                println!("not added");
+                return Ok(false);
+            }
+        }
+    }
+    let me = std::env::current_exe().context("couldn't find buildbot itself")?;
+    let ok = Command::new(me).arg("--config").arg(config).arg("--native-config").arg(native_config).arg("add").arg(dir).status()?;
+    if !ok.success() {
+        bail!("buildbot add failed");
+    }
+    Ok(true)
+}
+
 /// Where `buildbot new` writes when no --into is given: here.
 pub fn default_into() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf())

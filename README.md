@@ -61,6 +61,8 @@ build() {
 
 No CPU flags in it: buildbot adds those when it builds, so the same build file makes a Panther Lake build for you and a generic one for anyone else. From then on buildbot watches the project and builds each new release by itself.
 
+In one go: `buildbot new hexyl <url> --add` shows the build file and asks `[y/N/e to edit]`. `e` opens it in `$VISUAL` or `$EDITOR`, `y` puts it in the tree, and nothing is left in the current directory. Leave `--add` out to keep a copy you edit and add again later.
+
 Only a ready-made download? `buildbot new myapp-bin <github url> --type bin` repackages the release's Linux x86_64 tarball or AppImage without compiling.
 
 No releases, or you want what's newer than the last one? `buildbot new foo-git <url> --git` packages the newest commit and follows the branch, and `--commit <id>` stays at one commit: see [Git packages](#git-packages).
