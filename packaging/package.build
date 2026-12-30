@@ -1,6 +1,6 @@
 # Maintainer: adelmonte
 pkgname=buildbot
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 pkgdesc='Builds a tree of build files from source, tuned for the CPU, into a signed repo'
 arch=('x86_64')
