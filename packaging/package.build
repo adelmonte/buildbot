@@ -13,7 +13,7 @@ optdepends=('nginx: serve the repo to clients')
 makedepends=('cargo')
 checkdepends=('openssh')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('892d79c4dc4ba197741253a979c75aa347306835449534795e9f22de8ab1bb37')
+sha256sums=('79328f4b509fe76ccf902cbd410ff198b6842cf28363c13f169993f51175d6ff')
 options=('!lto')
 
 prepare() {
