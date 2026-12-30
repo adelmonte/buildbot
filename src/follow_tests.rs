@@ -172,7 +172,7 @@ impl World {
 
     fn add(&self, names: &[&str]) {
         let _l = Lock::acquire(&self.cfg).unwrap();
-        follow::add(&self.cfg, &mut self.state(), &names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).unwrap();
+        follow::add(&self.cfg, &mut self.state(), &names.iter().map(|n| n.to_string()).collect::<Vec<_>>(), false).unwrap();
         for n in names {
             self.built(n);
         }
@@ -707,16 +707,32 @@ fn adding_brings_what_it_needs() {
     w.official("hexyl/package.build", &hexyl().replace("depends=('glibc')", "depends=('glibc' 'other')"));
     w.commit("hexyl needs other");
     let _l = Lock::acquire(&w.cfg).unwrap();
-    follow::add(&w.cfg, &mut w.state(), &["hexyl".into()]).unwrap();
+    follow::add(&w.cfg, &mut w.state(), &["hexyl".into()], false).unwrap();
     assert_eq!(Tree::load(&w.cfg).unwrap().pkgs.keys().collect::<Vec<_>>(), ["hexyl", "other"]);
-    assert!(follow::add(&w.cfg, &mut w.state(), &["nosuch".into()]).is_err());
+    assert!(follow::add(&w.cfg, &mut w.state(), &["nosuch".into()], false).is_err());
+}
+
+#[test]
+fn a_library_it_needs_by_name_brings_its_package() {
+    let mut w = World::new("libdeps");
+    w.official("hexyl/package.build", &hexyl().replace("depends=('glibc')", "depends=('glibc' 'libother.so')"));
+    w.official("index.toml", "[[package]]\nname = 'other'\nlibs = ['libother.so']\n");
+    w.commit("hexyl needs libother.so");
+    // More than add_ask_over, and no terminal to ask on: nothing goes in.
+    w.cfg.add_ask_over = 1;
+    let _l = Lock::acquire(&w.cfg).unwrap();
+    let e = follow::add(&w.cfg, &mut w.state(), &["hexyl".into()], false).unwrap_err().to_string();
+    assert!(e.contains("add_ask_over"), "{e}");
+    assert!(Tree::load(&w.cfg).unwrap().pkgs.is_empty());
+    follow::add(&w.cfg, &mut w.state(), &["hexyl".into()], true).unwrap();
+    assert_eq!(Tree::load(&w.cfg).unwrap().pkgs.keys().collect::<Vec<_>>(), ["hexyl", "other"]);
 }
 
 #[test]
 fn a_bundle_brings_its_packages() {
     let w = World::new("bundle");
     let _l = Lock::acquire(&w.cfg).unwrap();
-    let add = |n: &str| follow::add(&w.cfg, &mut w.state(), &[n.to_string()]);
+    let add = |n: &str| follow::add(&w.cfg, &mut w.state(), &[n.to_string()], false);
     let e = add("@viewers").unwrap_err().to_string();
     assert!(e.contains("no bundle @viewers") && !e.contains("it has"), "{e}");
     // hexyl-extra is one of the packages other's build file makes.
@@ -905,7 +921,7 @@ fn packages_that_need_each_other_are_added_together() {
     w.official("other/package.build", &hexyl().replace("hexyl", "other").replace("('cargo')", "('hexyl')"));
     w.commit("They need each other");
     let _l = Lock::acquire(&w.cfg).unwrap();
-    follow::add(&w.cfg, &mut w.state(), &["hexyl".to_string()]).unwrap();
+    follow::add(&w.cfg, &mut w.state(), &["hexyl".to_string()], false).unwrap();
     let tree = Tree::load(&w.cfg).unwrap();
     assert_eq!(tree.pkgs.keys().collect::<Vec<_>>(), ["hexyl", "other"]);
     let plan = crate::loops::plan(&w.cfg, &w.state(), &tree, ops::pending(&w.cfg, &w.state(), &tree, false), false);
@@ -914,6 +930,6 @@ fn packages_that_need_each_other_are_added_together() {
     w.official("third/package.build", &hexyl().replace("hexyl", "third").replace("('cargo')", "('fourth')"));
     w.official("fourth/package.build", "exit 1\n");
     w.commit("One that can't be read");
-    assert!(follow::add(&w.cfg, &mut w.state(), &["third".to_string()]).is_err());
+    assert!(follow::add(&w.cfg, &mut w.state(), &["third".to_string()], false).is_err());
     assert!(!w.pkg("third").exists());
 }

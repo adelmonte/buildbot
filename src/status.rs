@@ -519,6 +519,10 @@ fn report(cfg: &Config, all: bool, needs_only: bool) -> Result<()> {
         let n = commands.len();
         println!("   {} {}", ui::d(format!("{n} queued command{} (buildbot queue):", if n == 1 { "" } else { "s" })), ui::clip(&names(&commands, 3), ui::width().saturating_sub(38)));
     }
+    let cancelled: Vec<String> = crate::cancel::list(cfg).into_iter().filter(|(b, v)| tree.pkgs.get(b).is_some_and(|p| &p.info.full_version() == v)).map(|(b, v)| format!("{b} {}", short(&v))).collect();
+    if !cancelled.is_empty() {
+        println!("   {} {}", ui::d("cancelled (buildbot build <pkg> builds one again):"), cancelled.join(", "));
+    }
 
     println!();
     if needs.is_empty() {

@@ -104,6 +104,10 @@ pub struct Config {
     /// signed with: only what a commit signed by it covers is taken. Empty:
     /// whoever can push to `tree_upstream` is trusted.
     pub tree_key: PathBuf,
+    /// `buildbot add` asks before it puts more than this many packages of
+    /// the official tree in at once (a package with all it needs that the
+    /// tree lacks); 0: never asks.
+    pub add_ask_over: usize,
     /// RAM (tmpfs) each build starts with, e.g. "10G"; empty: on disk. It
     /// grows while the machine has memory to spare (8G stays free); a build
     /// that fills it anyway builds again on disk and gets `tmpfs = false`.
@@ -273,6 +277,7 @@ impl Default for Config {
             hub_updates: false,
             tree_upstream: String::new(),
             tree_key: PathBuf::new(),
+            add_ask_over: 25,
             tmpfs_builds: String::new(),
             compiler_cache: false,
             compiler_cache_size: "50G".into(),

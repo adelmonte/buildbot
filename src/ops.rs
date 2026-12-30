@@ -209,6 +209,100 @@ pub fn stop(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
+/// `buildbot cancel`: see its help.
+pub fn cancel(cfg: &Config, names: &[String]) -> Result<()> {
+    let tree = Tree::load(cfg)?;
+    let state = State::load(cfg)?;
+    let mut pkgs = vec![];
+    for n in names {
+        pkgs.push(tree.get(n).with_context(|| format!("'{n}' is not in the tree"))?);
+    }
+    let mut given: Vec<String> = names.to_vec();
+    given.extend(pkgs.iter().map(|p| p.base.clone()));
+    for c in crate::queue::strip(cfg, &given)? {
+        println!("taken out of the queue: buildbot {c}");
+    }
+    let installed: BTreeSet<String> = crate::track::load_all(cfg).into_iter().flat_map(|r| r.installed.into_iter().chain(r.apps)).collect();
+    for p in pkgs {
+        let ver = p.info.full_version();
+        if state.pkgs.get(&p.base).and_then(|s| s.built.as_deref()) == Some(ver.as_str()) {
+            println!("{} {ver} is published already: nothing to call off", p.base);
+            continue;
+        }
+        crate::cancel::add(cfg, &p.base, &ver)?;
+        if build::building(cfg).iter().any(|(b, ..)| b == &p.base) {
+            println!("stopping the build of {} {ver}", p.base);
+            // Builds look every second, then have 30 seconds to end.
+            let gone = (0..45).any(|_| {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                !build::building(cfg).iter().any(|(b, ..)| b == &p.base)
+            });
+            if !gone {
+                bail!("{} didn't stop within 45 seconds; `buildbot status` shows what buildbot is doing", p.base);
+            }
+        }
+        if p.settings.keep && !p.info.pkgnames.iter().any(|n| installed.contains(n)) {
+            let mut o = p.settings.clone();
+            o.keep = false;
+            o.write(&p.dir)?;
+            println!("{} {ver} cancelled; no client has it, so the next cycle drops it from the tree with what only it needed", p.base);
+        } else {
+            println!("{} {ver} cancelled: it builds again at a newer version, or with `buildbot build {}`", p.base, p.base);
+        }
+    }
+    Ok(())
+}
+
+/// `buildbot progress`: one line, or one JSON object, per name.
+pub fn progress(cfg: &Config, names: &[String], json: bool) -> Result<()> {
+    let tree = Tree::load(cfg)?;
+    let state = State::load(cfg)?;
+    let building = build::building(cfg);
+    let waiting = crate::queue::list(cfg);
+    let order = pending(cfg, &state, &tree, false);
+    let mut all = vec![];
+    for n in names {
+        let Some(p) = tree.get(n) else {
+            all.push(serde_json::json!({ "name": n, "state": "gone", "line": "not on the build server" }));
+            if !json {
+                println!("{n}: not on the build server");
+            }
+            continue;
+        };
+        let ver = p.info.full_version();
+        let st = state.pkgs.get(&p.base);
+        let failed = st.and_then(|s| s.build_failed.as_ref()).filter(|f| f.version == ver && f.blocks());
+        let queued = waiting.iter().position(|c| {
+            let mut w = c.split_whitespace().filter(|a| !a.starts_with('-'));
+            matches!(w.next(), Some("build" | "retry")) && w.any(|a| a == n || a == p.base)
+        });
+        let (what, line) = if let Some((_, _, since)) = building.iter().find(|(b, ..)| b == &p.base) {
+            ("building", format!("building, for {}", crate::state::ago(*since).trim_end_matches(" ago")))
+        } else if let Some(i) = queued {
+            ("queued", format!("queued, {} in line (buildbot queue)", i + 1))
+        } else if st.and_then(|s| s.built.as_deref()) == Some(ver.as_str()) {
+            ("published", "published".to_string())
+        } else if crate::cancel::is(cfg, &p.base, &ver) {
+            ("cancelled", format!("cancelled (buildbot build {} builds it)", p.base))
+        } else if let Some(f) = failed {
+            ("failed", format!("failed: {} (buildbot log {})", f.reason, p.base))
+        } else if let Some(i) = order.iter().position(|b| b == &p.base) {
+            ("pending", format!("builds at the next cycle, {} of {}", i + 1, order.len()))
+        } else {
+            ("pending", "waits for the build of what it needs".to_string())
+        };
+        if json {
+            all.push(serde_json::json!({ "name": n, "base": p.base, "version": ver, "state": what, "line": line, "queued": queued.map(|i| i + 1), "reason": failed.map(|f| f.reason.clone()) }));
+        } else {
+            println!("{} {ver}: {line}", crate::ui::b(&p.base));
+        }
+    }
+    if json {
+        println!("{}", serde_json::Value::Array(all));
+    }
+    Ok(())
+}
+
 /// Is this name in work/ scratch space nobody is using? With the lock held no
 /// build, bump or merge is running; `<kind>-<pid>` dirs belong to commands
 /// that work without the lock, and are left while that process lives.
@@ -586,6 +680,10 @@ fn host_record(cfg: &Config, state: &mut State, pkg: &Pkg, built: std::result::R
         Err(f) if f.reason == build::STOPPED => {
             println!("  {}: stopped", pkg.base);
             bail!(build::STOPPED)
+        }
+        Err(f) if f.reason == crate::cancel::CANCELLED => {
+            println!("  {}: cancelled", pkg.base);
+            Ok(false)
         }
         Err(f) => {
             println!("  {}: host build FAILED: {} (log: {})", pkg.base, f.reason, f.log.display());
@@ -1023,6 +1121,8 @@ pub fn missing_builds(cfg: &Config, state: &State, tree: &Tree) -> BTreeSet<Stri
 /// at that version), in build order.
 pub fn pending(cfg: &Config, state: &State, tree: &Tree, force: bool) -> Vec<String> {
     let missing = missing_builds(cfg, state, tree);
+    let _ = crate::cancel::tidy(cfg, tree);
+    let cancelled = crate::cancel::list(cfg);
     let want: BTreeSet<String> = tree
         .pkgs
         .values()
@@ -1031,7 +1131,7 @@ pub fn pending(cfg: &Config, state: &State, tree: &Tree, force: bool) -> Vec<Str
             let ver = p.info.full_version();
             let built = st.and_then(|s| s.built.as_deref()) == Some(ver.as_str()) && !missing.contains(&p.base);
             let failed = st.and_then(|s| s.build_failed.as_ref()).is_some_and(|f| f.version == ver && f.blocks());
-            !built && (force || !failed)
+            !built && (force || !failed) && !cancelled.iter().any(|(b, v)| b == &p.base && v == &ver)
         })
         .map(|p| p.base.clone())
         .collect();
@@ -1390,6 +1490,10 @@ impl Backup {
 
 /// Record a failed build. Network trouble counts only the fifth time.
 pub fn note_failure(state: &mut State, base: &str, version: String, f: build::Failed) {
+    if f.reason == crate::cancel::CANCELLED {
+        println!("  cancelled (not marked failed: a newer version or `buildbot build {base}` builds it)");
+        return;
+    }
     let st = state.pkg(base);
     if f.transient {
         st.transient += 1;

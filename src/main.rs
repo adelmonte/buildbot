@@ -3,6 +3,7 @@
 
 mod autofix;
 mod build;
+mod cancel;
 mod client;
 mod config;
 mod daemon;
@@ -72,16 +73,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum QueueCmd {
-    /// Run this waiting command first (its number in `buildbot queue`)
+    /// Run this waiting command first (its number in `buildbot queue`, or a package it builds)
     ///
     /// Moves a command that is already waiting to the front of the queue. It
     /// runs as soon as buildbot is free; whatever is running now isn't stopped.
     /// To put a new build at the front, use `buildbot build <pkg> --next`.
     Next {
-        #[arg(value_name = "N")]
-        n: usize,
+        /// Its number, or a package its command builds
+        #[arg(value_name = "N|PKG")]
+        which: String,
     },
-    /// Take waiting commands out (their numbers in `buildbot queue`)
+    /// Take waiting commands out (their numbers in `buildbot queue`, or packages they build)
     ///
     /// The commands are deleted and never come back by themselves; type one
     /// again to queue it again. Dropping a queued build doesn't stop a package
@@ -89,8 +91,8 @@ enum QueueCmd {
     /// whose version isn't published yet. The queued build only got it done
     /// sooner.
     Drop {
-        #[arg(required = true, value_name = "N")]
-        ns: Vec<usize>,
+        #[arg(required = true, value_name = "N|PKG")]
+        which: Vec<String>,
     },
     /// Take every waiting command out
     ///
@@ -125,9 +127,15 @@ enum Cmd {
     /// official tree from then on, and so does a directory that is its copy
     /// (see `buildbot follow`). @NAME adds one of that tree's bundles, such as
     /// a desktop environment's packages; a bare @ lists them.
+    ///
+    /// When that would put more than add_ask_over packages in at once, it
+    /// lists them and asks first.
     Add {
         #[arg(required = true, value_name = "DIR|NAME|@BUNDLE|URL")]
         dirs: Vec<PathBuf>,
+        /// Take them however many come with it, without asking
+        #[arg(long, short)]
+        yes: bool,
     },
     /// Write a new build file from a project's newest release
     ///
@@ -292,6 +300,30 @@ enum Cmd {
     /// build processes still running, the "building" line in `buildbot
     /// status`, stale locks.
     Stop,
+    /// Call off a package's build: queued, running or still to come
+    ///
+    /// Its queued builds are taken out, and a build of it that is running
+    /// ends (the others go on). It isn't marked failed, and it doesn't build
+    /// again at the version it has now: a newer version, `buildbot build
+    /// <pkg>` or `buildbot retry <pkg>` builds it. `buildbot status` lists
+    /// what is cancelled.
+    ///
+    /// A package that was only asked for (keep on, and no client has it, as
+    /// when `native install` asked for it) is let go as well: the next cycle
+    /// drops it from the tree, with what only it needed.
+    Cancel {
+        #[arg(required = true)]
+        pkgs: Vec<String>,
+    },
+    /// Where packages stand: building, queued, cancelled, failed, published, or
+    /// waiting for the next cycle
+    Progress {
+        #[arg(required = true)]
+        pkgs: Vec<String>,
+        /// One JSON array, for programs (native)
+        #[arg(long)]
+        json: bool,
+    },
     /// The commands waiting for buildbot to be free, in the order they'll run
     ///
     /// Only one buildbot works at a time. `build`, `drop`, `retry`, `bump`,
@@ -299,7 +331,8 @@ enum Cmd {
     /// once. Their output goes to logs/queue/ in the data directory.
     ///
     /// Without a subcommand: the command running now, then the waiting ones,
-    /// numbered. `next`, `drop` and `clear` take those numbers. The running
+    /// numbered. `next` and `drop` take those numbers, or the name of a
+    /// package a waiting command builds. The running
     /// command can't be moved or taken out.
     Queue {
         #[command(subcommand)]
@@ -646,7 +679,7 @@ fn real_main() -> Result<()> {
     if !cfg.server.is_empty() {
         match &cli.cmd {
             Cmd::Track => return client::track(&cfg),
-            Cmd::Add { dirs } if dirs.iter().any(|d| hub::is_url(d)) => {
+            Cmd::Add { dirs, .. } if dirs.iter().any(|d| hub::is_url(d)) => {
                 // The server has the tree to compare with.
                 let mut args = vec!["add".to_string()];
                 for d in dirs {
@@ -658,11 +691,11 @@ fn real_main() -> Result<()> {
                 return client::remote(&cfg, &args);
             }
             // Names, not directories: packages of the official tree.
-            Cmd::Add { dirs } if dirs.iter().all(|d| official_name(d).is_some()) => {
-                let args: Vec<String> = std::iter::once("add".to_string()).chain(dirs.iter().filter_map(|d| official_name(d))).collect();
+            Cmd::Add { dirs, yes } if dirs.iter().all(|d| official_name(d).is_some()) => {
+                let args: Vec<String> = std::iter::once("add".to_string()).chain(yes.then(|| "--yes".to_string())).chain(dirs.iter().filter_map(|d| official_name(d))).collect();
                 return client::remote(&cfg, &args);
             }
-            Cmd::Add { dirs } => return client::add(&cfg, dirs),
+            Cmd::Add { dirs, .. } => return client::add(&cfg, dirs),
             _ => {
                 let mut args: Vec<String> = vec![];
                 let mut raw = std::env::args().skip(1);
@@ -754,6 +787,16 @@ fn official_name(d: &std::path::Path) -> Option<String> {
 /// The tree's version of the package is the one in the repo.
 /// Built at the tree's version, with its files in the repo it belongs to
 /// (one built for the host repo only, then kept for clients, has none there).
+/// Named in `build` or `retry`: what `buildbot cancel` called off builds again.
+fn uncancel(cfg: &Config, names: &[String]) -> Result<()> {
+    if names.is_empty() || cancel::list(cfg).is_empty() {
+        return Ok(());
+    }
+    let tree = Tree::load(cfg)?;
+    let bases: Vec<String> = names.iter().map(|n| tree.get(n).map(|p| p.base.clone()).unwrap_or_else(|| n.clone())).collect();
+    cancel::clear(cfg, &bases)
+}
+
 fn published(cfg: &Config, state: &State, p: &tree::Pkg) -> bool {
     state.pkgs.get(&p.base).and_then(|s| s.built.as_deref()) == Some(p.info.full_version().as_str()) && !ops::published_files(cfg, state, p).is_empty()
 }
@@ -768,6 +811,11 @@ fn run(cfg: Config, cmd: Cmd) -> Result<()> {
             need_root()?;
             ops::stop(&cfg)
         }
+        Cmd::Cancel { pkgs } => {
+            need_root()?;
+            ops::cancel(&cfg, &pkgs)
+        }
+        Cmd::Progress { pkgs, json } => ops::progress(&cfg, &pkgs, json),
         Cmd::Queue { cmd: None } => {
             if let Some(r) = queue::running(&cfg) {
                 println!("running  buildbot {r}");
@@ -781,13 +829,15 @@ fn run(cfg: Config, cmd: Cmd) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Queue { cmd: Some(QueueCmd::Next { n }) } => {
+        Cmd::Queue { cmd: Some(QueueCmd::Next { which }) } => {
             need_root()?;
+            let n = queue::find(&cfg, &which)?;
             println!("first now: buildbot {}", queue::next(&cfg, n)?);
             Ok(())
         }
-        Cmd::Queue { cmd: Some(QueueCmd::Drop { ns }) } => {
+        Cmd::Queue { cmd: Some(QueueCmd::Drop { which }) } => {
             need_root()?;
+            let ns = which.iter().map(|w| queue::find(&cfg, w)).collect::<Result<Vec<usize>>>()?;
             for c in queue::remove(&cfg, &ns)? {
                 println!("taken out: buildbot {c}");
             }
@@ -803,7 +853,7 @@ fn run(cfg: Config, cmd: Cmd) -> Result<()> {
             bail!("`track` runs on a client: set server = \"root@<build server>\" under [buildbot] in its /etc/native.toml")
         }
         Cmd::Init => init(&cfg),
-        Cmd::Add { dirs } => {
+        Cmd::Add { dirs, yes } => {
             need_root()?;
             // Reading a submission takes a while: buildbot goes on meanwhile.
             let mut ready = vec![];
@@ -835,7 +885,7 @@ fn run(cfg: Config, cmd: Cmd) -> Result<()> {
             }
             let _l = Lock::acquire_wait(&cfg)?;
             if !official.is_empty() {
-                follow::add(&cfg, &mut State::load(&cfg)?, &official)?;
+                follow::add(&cfg, &mut State::load(&cfg)?, &official, yes)?;
             }
             let mut put_in = std::collections::BTreeSet::new();
             for (d, from_hub) in ready {
@@ -918,6 +968,7 @@ fn run(cfg: Config, cmd: Cmd) -> Result<()> {
             need_root()?;
             let _l = if wait { Lock::acquire_wait(&cfg)? } else { Lock::acquire(&cfg)? };
             let mut state = State::load(&cfg)?;
+            uncancel(&cfg, &pkgs)?;
             let pkgs = if unless_built && !pkgs.is_empty() {
                 let tree = Tree::load(&cfg)?;
                 let (done, left): (Vec<String>, Vec<String>) = pkgs.into_iter().partition(|n| tree.get(n).is_some_and(|p| published(&cfg, &state, p)));
@@ -958,6 +1009,7 @@ fn run(cfg: Config, cmd: Cmd) -> Result<()> {
             need_root()?;
             let _l = Lock::acquire(&cfg)?;
             let mut state = State::load(&cfg)?;
+            uncancel(&cfg, &pkgs)?;
             for p in &pkgs {
                 let st = state.pkg(p);
                 st.build_failed = None;

@@ -1509,6 +1509,8 @@ fn run_build(cfg: &Config, ch: &Chroot, pkg: &Pkg, flags_pkg: &Pkg, no_lto: bool
         // A stop is looked for every second, the rest every ten.
         let why = if stop_asked(cfg) {
             Some(STOPPED.to_string())
+        } else if crate::cancel::is(cfg, &pkg.base, &pkg.info.full_version()) {
+            Some(crate::cancel::CANCELLED.to_string())
         } else if tick % 10 != 0 {
             None
         } else {

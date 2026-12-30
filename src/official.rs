@@ -265,14 +265,17 @@ impl Repo {
     }
 
     /// Which build file makes a package that goes by another name than it
-    /// (`makes` in the tree's index.toml).
+    /// (`makes` in the tree's index.toml), or provides a library a build file
+    /// may depend on by name (`libs`: libzmq.so).
     pub fn makers(&self, commit: &str) -> Result<BTreeMap<String, String>> {
         let index = self.table(commit, "index.toml")?;
         let mut out = BTreeMap::new();
-        for p in index.get("package").and_then(|p| p.as_array()).into_iter().flatten() {
-            let Some(base) = p.get("name").and_then(|n| n.as_str()) else { continue };
-            for n in p.get("makes").and_then(|m| m.as_array()).into_iter().flatten().filter_map(|n| n.as_str()) {
-                out.entry(n.to_string()).or_insert_with(|| base.to_string());
+        for key in ["makes", "libs"] {
+            for p in index.get("package").and_then(|p| p.as_array()).into_iter().flatten() {
+                let Some(base) = p.get("name").and_then(|n| n.as_str()) else { continue };
+                for n in p.get(key).and_then(|m| m.as_array()).into_iter().flatten().filter_map(|n| n.as_str()) {
+                    out.entry(n.to_string()).or_insert_with(|| base.to_string());
+                }
             }
         }
         Ok(out)

@@ -53,6 +53,8 @@ tree_upstream = ""             # the official tree, https://... or a local direc
                                # "Following the official tree"); empty = nothing is followed
 tree_key = ""                  # the public OpenPGP key file it is signed with; empty = whoever
                                # can push to it is trusted
+add_ask_over = 25              # `buildbot add` lists and asks before it takes more packages than this from
+                               # the official tree at once (what it needs comes too); 0 = never asks
 maintainer = ""                # `buildbot new`: the name on the "# Maintainer:" line; empty = no line
 on_battery = "build"           # "wait": the daemon starts no build while on battery
                                # (a running one finishes; commands run by hand ignore it)

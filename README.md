@@ -278,8 +278,8 @@ running  buildbot build firefox
 ```
 
 - **`buildbot queue`** shows what's running and what's waiting, numbered.
-- **`buildbot queue next 3`** moves number 3 (`retry blender`) to the top, so it runs right after `firefox`.
-- **`buildbot queue drop 2`** takes number 2 out. `buildbot queue drop 1 3` takes out several.
+- **`buildbot queue next 3`** moves number 3 (`retry blender`) to the top, so it runs right after `firefox`. `buildbot queue next blender` does the same by name.
+- **`buildbot queue drop 2`** takes number 2 out. `buildbot queue drop 1 3` takes out several; names work here too.
 - **`buildbot queue clear`** takes everything out.
 - **`buildbot build vim --next`** queues a new build at the top instead of the bottom. If that build is already waiting, it moves to the top.
 
@@ -291,6 +291,18 @@ Things to know:
 - The same command is only queued once. A queued build of a version buildbot publishes meanwhile is skipped.
 - `--wait` on `build` and `verify` waits for buildbot to be free instead of queueing (while the daemon has work, that can be a long wait). `buildbot add` always waits.
 - If buildbot isn't busy, none of this applies: the command just runs.
+- **`buildbot progress <pkg>`** says where a package stands: building, queued (and where), cancelled, failed, published, or when the daemon builds it. `--json` is for programs: `native waiting` uses it.
+
+### Cancelling a build
+
+**`buildbot cancel <pkg>`** calls off one package's build, wherever it is:
+
+- it's taken out of every queued `build` and `retry` (a command that builds others too keeps its place for them);
+- a build of it that's running ends; the others go on, and it isn't marked failed;
+- it stays unbuilt at its current version: a newer version builds as usual, and so do `buildbot build <pkg>` and `buildbot retry <pkg>`. `buildbot status` lists what's cancelled;
+- a package that was only asked for (`keep on`, as `native install` sets, and no client has it) is let go: the next cycle drops it, with what only it needed.
+
+`sudo native cancel <pkg>` on a client does the same and takes it off native's waiting list. Unlike `buildbot stop`, it ends one build and keeps it from coming back at the next cycle.
 - The output of queued commands is in `logs/queue/` on the server.
 
 ## Long commands run by themselves
@@ -514,6 +526,7 @@ Everything lives in `/etc/buildbot.toml`; every setting has a default, and the d
 | `hub_updates` | `false` | At each release check, also look for newer revisions of packages added from a hub (`buildbot add https://<hub>/submissions/<name>`) and list them under "Needs you". A newer revision is never taken by itself: `buildbot add` with the same page shows the difference and asks, and says so when the submission's maintainer or signing key has changed since you last added it. See [Build files from a hub](#build-files-from-a-hub) |
 | `tree_upstream` | none | The official tree: a git repository of build files (`https://...`, or a local directory's whole path) whose changes come into the packages taken from it. See [Following the official tree](#following-the-official-tree) |
 | `tree_key` | none | A file with the one public OpenPGP key that signs `tree_upstream`: only what it signed is taken |
+| `add_ask_over` | `25` | `buildbot add` lists and asks before it takes more packages than this from the official tree at once (a package with what it needs that the tree lacks); `--yes` takes them without asking. `0`: never asks |
 | `choices` | `[]` | What packages are built with or without, where a build file has that choice (`["x11", "-pulse"]`); `buildbot set <pkg> choices` comes after it, `buildbot show <pkg>` lists a package's |
 | `service_inits` | package-build's | The inits package-build makes a package's services for (`["dinit", "openrc"]`); `[]`: none |
 | `bus_names` | package-build's | `false`: package-build makes no names for bus-daemon from a package's D-Bus files |
@@ -558,7 +571,9 @@ Everything lives in `/etc/buildbot.toml`; every setting has a default, and the d
 | `buildbot show <pkg>` | A package's files, settings and newest build log |
 | `buildbot build [pkgs] [--next]` / `buildbot retry <pkgs>` | Build now / clear a failure and build again |
 | `buildbot stop` | Stop the build or command that's running, or clean up after one that was cut off |
-| `buildbot queue` / `queue next <n>` / `queue drop <n>...` / `queue clear` | What waits while buildbot is busy / move one to the top / take some or all out |
+| `buildbot queue` / `queue next <n>` / `queue drop <n>...` / `queue clear` | What waits while buildbot is busy / move one to the top / take some or all out (by number or package name) |
+| `buildbot cancel <pkgs>` | Call off packages' builds, queued or running, until a newer version |
+| `buildbot progress <pkgs>` | Where packages stand |
 | `buildbot bump <pkg> [--to <version>]` | Update a package to a new upstream release |
 | `buildbot pin <pkg> [commit]` / `buildbot unpin <pkg>` | Hold a git package at a commit / let it follow its branch again |
 | `buildbot stage <pkg> [--dry-run]` | Rebuild a package with everything that depends on it, all or nothing |

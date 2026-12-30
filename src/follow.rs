@@ -516,7 +516,7 @@ pub fn recognise(cfg: &Config, base: &str) -> Result<()> {
 
 /// Put packages of the official tree into this one, with what they need
 /// that this tree lacks. Call with the lock held.
-pub fn add(cfg: &Config, state: &mut State, names: &[String]) -> Result<()> {
+pub fn add(cfg: &Config, state: &mut State, names: &[String], yes: bool) -> Result<()> {
     if cfg.tree_upstream.is_empty() {
         bail!("{}: no such directory (and no official tree to look in: tree_upstream in /etc/buildbot.toml names one)", names.join(", "));
     }
@@ -583,13 +583,31 @@ pub fn add(cfg: &Config, state: &mut State, names: &[String]) -> Result<()> {
             tree = Tree::load_with(cfg, &new.iter().map(|(b, ..)| place.join(b)).collect::<Vec<_>>())?;
             let prov = tree.providers();
             let Some(p) = tree.pkgs.get(&base) else { bail!("{base}: {}", tree.broken.get(&base).map_or("can't be read", |w| w)) };
-            for d in p.info.deps.iter().filter(|d| !prov.contains_key(*d) && !d.contains(".so")) {
+            for d in p.info.deps.iter().filter(|d| !prov.contains_key(*d)) {
                 match maker(d) {
                     Some(m) => todo.push((m, Some(base.clone()))),
+                    // A library the build chroot has from its own packages.
+                    None if d.contains(".so") => {}
                     None => {
                         lacking.insert(format!("{d} ({base})"));
                     }
                 }
+            }
+        }
+        if cfg.add_ask_over > 0 && new.len() > cfg.add_ask_over && !yes {
+            let mut list: Vec<&str> = new.iter().map(|(b, ..)| b.as_str()).collect();
+            list.sort();
+            println!("{} would put {} packages in the tree (with what {} needs that the tree lacks), and buildbot builds them all:", names.join(", "), new.len(), if names.len() == 1 { "it" } else { "they" });
+            println!("  {}", ui::clip(&list.join(" "), 1200));
+            if cfg!(test) || !std::io::stdin().is_terminal() {
+                bail!("not added: more than add_ask_over ({}) packages, and no terminal to ask on (`buildbot add --yes` takes them)", cfg.add_ask_over);
+            }
+            print!("Add all {}? [y/N] ", new.len());
+            std::io::stdout().flush()?;
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            if !matches!(line.trim().to_lowercase().as_str(), "y" | "yes") {
+                bail!("not added");
             }
         }
         let added: BTreeSet<String> = new.iter().map(|(b, ..)| b.clone()).collect();

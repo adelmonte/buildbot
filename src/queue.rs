@@ -111,6 +111,53 @@ pub fn next(cfg: &Config, n: usize) -> Result<String> {
     Ok(what)
 }
 
+/// The subcommand of a queued command line and the names it was given.
+fn words(args: &[String]) -> Option<(&str, Vec<&str>)> {
+    let mut w = args.iter().map(String::as_str).filter(|a| !a.starts_with('-'));
+    Some((w.next()?, w.collect()))
+}
+
+/// A waiting command's number (from 1): `which` is the number, or a package
+/// the command builds (`build` or `retry`) or drops.
+pub fn find(cfg: &Config, which: &str) -> Result<usize> {
+    if let Ok(n) = which.parse::<usize>() {
+        return Ok(n);
+    }
+    pending(cfg)
+        .iter()
+        .position(|p| read(p).is_some_and(|a| words(&a).is_some_and(|(cmd, names)| ["build", "retry", "drop"].contains(&cmd) && names.contains(&which))))
+        .map(|i| i + 1)
+        .ok_or_else(|| anyhow::anyhow!("no waiting command builds {which}; `buildbot queue` lists what is waiting"))
+}
+
+/// Take `names` out of the waiting builds (`build`, `retry`): a command left
+/// with none is deleted, one that builds others too keeps its place for them.
+/// Returns the commands changed, as they were.
+pub fn strip(cfg: &Config, names: &[String]) -> Result<Vec<String>> {
+    let mut out = vec![];
+    for p in pending(cfg) {
+        let Some(args) = read(&p) else { continue };
+        let Some((cmd, given)) = words(&args) else { continue };
+        if !["build", "retry"].contains(&cmd) || !given.iter().any(|n| names.iter().any(|m| m == n)) {
+            continue;
+        }
+        let left: Vec<String> = args.iter().filter(|a| !names.contains(a)).cloned().collect();
+        let still = words(&left).is_some_and(|(_, g)| !g.is_empty());
+        if still {
+            if !p.exists() {
+                continue;
+            }
+            let tmp = dir(cfg).join(format!(".strip-{}", std::process::id()));
+            std::fs::write(&tmp, serde_json::to_string(&left)?)?;
+            std::fs::rename(tmp, &p)?;
+        } else if std::fs::remove_file(&p).is_err() {
+            continue;
+        }
+        out.push(shown(&args));
+    }
+    Ok(out)
+}
+
 /// `buildbot queue drop <n>...`: take waiting commands out (numbers from 1, as
 /// `buildbot queue` lists them). Returns what was taken out.
 pub fn remove(cfg: &Config, ns: &[usize]) -> Result<Vec<String>> {
