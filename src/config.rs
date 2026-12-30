@@ -212,9 +212,6 @@ pub struct Config {
     /// The package-build that runs every build, copied into each build's
     /// chroot.
     pub package_build: PathBuf,
-    /// What packages are built with or without, where their build file has
-    /// that choice: a name, or -name for without. A package's own come after.
-    pub choices: Vec<String>,
     /// The inits package-build makes a package's services for, `[]` for
     /// none (unset: its own default).
     pub service_inits: Option<Vec<String>>,
@@ -314,7 +311,6 @@ impl Default for Config {
             chroot_base: "base-devel".into(),
             native: "native".into(),
             package_build: "/usr/bin/package-build".into(),
-            choices: vec![],
             service_inits: None,
             bus_names: None,
             target: vec![],

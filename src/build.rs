@@ -1469,7 +1469,6 @@ fn run_build(cfg: &Config, ch: &Chroot, pkg: &Pkg, flags_pkg: &Pkg, no_lto: bool
         .env("PKGDEST", IN_PKGDEST)
         .env("SRCDEST", IN_SRCDEST)
         .env("GNUPGHOME", IN_GNUPG)
-        .env("CHOICES", crate::srcinfo::choices(cfg, &pkg.dir))
         // The repo the build is for: a build file may differ by it.
         .env("BUILD_FOR", match (&pkg.target, pkg.host) {
             (Some(t), _) => t.clone(),

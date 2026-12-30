@@ -26,10 +26,6 @@ pub struct SrcInfo {
     /// What a first build is made without, of packages that need each other
     /// (`bootstrap_without`).
     pub bootstrap_without: Vec<String>,
-    /// What it can be built with or without (`choices`: "x11: what it does",
-    /// with + where that's on by itself), and the names that are on.
-    pub choices: Vec<String>,
-    pub chosen: Vec<String>,
     /// What a build installs: the pkgbase's depends and
     /// makedepends (plus check_deps when tests run), not the split packages'
     /// own depends, which can clash with the build's (pipewire-jack, jack2).
@@ -125,8 +121,6 @@ pub fn parse(text: &str) -> SrcInfo {
                 }
                 push(&mut s.deps, dep_name(&v))
             }
-            ("choices", _) => s.choices.push(v.to_string()),
-            ("chosen", _) => s.chosen.push(v.to_string()),
             ("bootstrap_without", _) if !v.is_empty() => push(&mut s.bootstrap_without, v),
             (_, "checkdepends") if !v.is_empty() => push(&mut s.check_deps, dep_name(&v)),
             (_, "provides") | (_, "replaces") => {
@@ -236,28 +230,11 @@ pub fn for_host(dir: &Path) -> Option<SrcInfo> {
     std::fs::read_to_string(dir.join(HOST_FILE)).ok().map(|t| parse(&t)).filter(|i| !i.pkgbase.is_empty())
 }
 
-/// What package-build is asked to build `dir` with and without (`$CHOICES`):
-/// the config's, then the package's own, whose word counts.
-pub fn choices(cfg: &Config, dir: &Path) -> String {
-    let own = crate::settings::Settings::read(dir).map(|s| s.choices).unwrap_or_default();
-    cfg.choices.iter().chain(&own).map(String::as_str).collect::<Vec<_>>().join(" ")
-}
-
-/// .SRCINFO's first line for a build file with choices: what it was read with.
-fn read_with(asked: &str) -> String {
-    format!("# choices: {asked}\n")
-}
-
-fn has_choices(dir: &Path) -> bool {
-    std::fs::read_to_string(util::build_file(dir)).is_ok_and(|t| t.lines().any(|l| l.starts_with("choices=")))
-}
-
 /// Run `package-build info` as the build user in `dir` and write .SRCINFO.
 /// The directory must be readable by the build user.
 pub fn generate(cfg: &Config, dir: &Path) -> Result<SrcInfo> {
-    let asked = choices(cfg, dir);
     let info = |build_for: &str| {
-        util::output(util::as_user(&cfg.build_user, cfg.package_build.to_str().unwrap_or("package-build")).arg("info").env("BUILD_FOR", build_for).env("CHOICES", &asked).current_dir(dir))
+        util::output(util::as_user(&cfg.build_user, cfg.package_build.to_str().unwrap_or("package-build")).arg("info").env("BUILD_FOR", build_for).current_dir(dir))
             .with_context(|| format!("package-build info in {}", dir.display()))
     };
     // The host repo's side of a package that differs by machine.
@@ -265,15 +242,12 @@ pub fn generate(cfg: &Config, dir: &Path) -> Result<SrcInfo> {
     if varies(dir) && cfg.uses_host_repo() {
         std::fs::write(dir.join(HOST_FILE), info(&cfg.host_repo_name())?)?;
     }
-    let mut text = info(&cfg.repo_name)?;
-    if has_choices(dir) {
-        text.insert_str(0, &read_with(&asked));
-    }
+    let text = info(&cfg.repo_name)?;
     let info = parse(&text);
     let _ = std::fs::remove_file(dir.join(FIRST_FILE));
     let offers = !info.bootstrap_without.is_empty();
     if offers || std::fs::read_to_string(util::build_file(dir)).is_ok_and(|t| t.contains("BOOTSTRAP")) {
-        let first = util::output(util::as_user(&cfg.build_user, cfg.package_build.to_str().unwrap_or("package-build")).args(["info", "--bootstrap"]).env("BUILD_FOR", &cfg.repo_name).env("CHOICES", &asked).current_dir(dir));
+        let first = util::output(util::as_user(&cfg.build_user, cfg.package_build.to_str().unwrap_or("package-build")).args(["info", "--bootstrap"]).env("BUILD_FOR", &cfg.repo_name).current_dir(dir));
         match first {
             Ok(t) => std::fs::write(dir.join(FIRST_FILE), t)?,
             Err(e) if offers => return Err(e.context(format!("package-build info --bootstrap in {}", dir.display()))),
@@ -296,8 +270,6 @@ pub fn load(cfg: &Config, dir: &Path) -> Result<SrcInfo> {
         (Ok(a), Ok(b)) => a.modified()? < b.modified()?,
         _ => true,
     };
-    // Read with other choices than now.
-    let stale = stale || has_choices(dir) && std::fs::read_to_string(&si).is_ok_and(|t| !t.starts_with(&read_with(&choices(cfg, dir))));
     // Only root can run package-build as the build user and write into the tree.
     // Anyone else (buildbot status, buildbot needs) reads the file that is there:
     // the daemon brings it up to date at its next check.
@@ -311,20 +283,6 @@ pub fn load(cfg: &Config, dir: &Path) -> Result<SrcInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn choices_are_the_configs_then_the_packages() {
-        let dir = std::env::temp_dir().join(format!("buildbot-choices-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let cfg = Config { choices: vec!["x11".into(), "-pulse".into()], ..Config::default() };
-        assert_eq!(choices(&cfg, &dir), "x11 -pulse");
-        let own = crate::settings::Settings { choices: vec!["-x11".into()], ..crate::settings::Settings::new() };
-        own.write(&dir).unwrap();
-        assert_eq!(choices(&cfg, &dir), "x11 -pulse -x11");
-        std::fs::remove_dir_all(&dir).unwrap();
-        let s = parse(&format!("{}pkgbase = foo\n\tpkgver = 1\n\tpkgrel = 1\n\tchoices = x11: windows on X11\n\tchoices = +pulse: sound\n\tchosen = pulse\n\npkgname = foo\n", read_with("x11 -x11")));
-        assert_eq!((s.pkgbase.as_str(), s.choices.len(), s.chosen), ("foo", 2, vec!["pulse".to_string()]));
-    }
 
     #[test]
     fn parses_split_package() {

@@ -33,10 +33,6 @@ pub struct Settings {
     /// that crash when tuned.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stock_flags: bool,
-    /// What it's built with or without, over the config's `choices`: a name
-    /// of the build file's choices, or -name for without.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub choices: Vec<String>,
     /// `false` = never run check(): for a test suite that fails in the build
     /// chroot (no network, no terminal) while the package itself is fine.
     #[serde(default, skip_serializing_if = "Option::is_none")]

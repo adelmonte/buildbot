@@ -405,8 +405,6 @@ enum Cmd {
     ///   rust-cpu  off (no Rust target-cpu) | default
     ///   flags   stock (the base flags as is) | tuned
     ///   tests   off (never run check()) | default
-    ///   choices x11,-pulse (what it's built with, and with - without: `buildbot show`
-    ///           lists what its build file offers) | default
     ///   jobs    a number, or default (for builds that run out of memory)
     ///   alone   on | off (with parallel_builds: nothing else builds beside it)
     ///   tmpfs   off (build on disk, not in RAM) | default
@@ -1125,8 +1123,6 @@ fn run(cfg: Config, cmd: Cmd) -> Result<()> {
                     ("flags", "tuned") => o.stock_flags = false,
                     ("tests", "off") => o.tests = Some(false),
                     ("tests", "on" | "default") => o.tests = None,
-                    ("choices", "default") => o.choices.clear(),
-                    ("choices", names) => o.choices = names.split([',', ' ']).filter(|n| !n.is_empty()).map(String::from).collect(),
                     ("jobs", "default") => o.jobs = None,
                     ("jobs", n) if n.parse::<u32>().is_ok() => o.jobs = n.parse().ok(),
                     ("prereleases", "on") => o.prereleases = true,
@@ -1403,11 +1399,6 @@ fn show(cfg: &Config, pkg: &str, json: bool) -> Result<()> {
         let key = if p.settings.hub_commit.is_empty() { "signature not checked".to_string() } else if p.settings.hub_key.is_empty() { "not signed".to_string() } else { format!("signed with {} {}", p.settings.hub_key, p.settings.hub_signer) };
         println!("{}", ui::d(format!("from {page}, revision {}, {}", p.settings.hub_revision, key.trim_end())));
     }
-    for c in &p.info.choices {
-        let (name, what) = c.split_once(':').unwrap_or((c, ""));
-        let name = name.trim_start_matches('+');
-        println!("  {:<4} {name:<14} {}", if p.info.chosen.iter().any(|n| n == name) { "with" } else { "-" }, ui::d(what.trim()));
-    }
     for f in &files {
         println!("  {:<40} {}", f["name"].as_str().unwrap_or_default(), ui::d(format!("{} B", f["size"].as_u64().unwrap_or(0))));
     }
@@ -1423,12 +1414,6 @@ fn edit_settings(cfg: &Config, pkg: &str, f: impl Fn(&mut settings::Settings) ->
     let p = tree.get(pkg).with_context(|| format!("'{pkg}' is not in the tree"))?;
     let mut o = p.settings.clone();
     f(&mut o)?;
-    let has: Vec<&str> = p.info.choices.iter().map(|c| c.split(':').next().unwrap_or(c).trim_start_matches('+')).collect();
-    if let Some(n) = o.choices.iter().map(|n| n.trim_start_matches('-')).find(|n| !has.contains(n))
-        && o.choices != p.settings.choices
-    {
-        bail!("{} has no choice {n}{}", p.base, if has.is_empty() { String::new() } else { format!("; there is {}", has.join(", ")) });
-    }
     o.write(&p.dir)?;
     println!(
         "{}: policy={} march={} lto={} rust-cpu={} flags={} tests={} jobs={} prereleases={}",
@@ -1442,9 +1427,6 @@ fn edit_settings(cfg: &Config, pkg: &str, f: impl Fn(&mut settings::Settings) ->
         o.jobs.map(|j| j.to_string()).unwrap_or("default".into()),
         if o.prereleases { "on" } else { "off" }
     );
-    if !o.choices.is_empty() {
-        println!("  choices={}", o.choices.join(","));
-    }
     if o.origin.is_some() {
         println!("  follow={}", if o.follow == Some(false) { "off" } else { "on" });
     }

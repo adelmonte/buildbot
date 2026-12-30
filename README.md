@@ -394,7 +394,6 @@ Without editing the build file:
 ```bash
 buildbot set <pkg> flags stock      # the base flags as is (some packages misbehave when tuned)
 buildbot set <pkg> lto off          # no link-time optimisation
-buildbot set <pkg> choices x11,-pulse # built with X11 and without PulseAudio, where its build file offers that
 buildbot set <pkg> jobs 4           # fewer parallel jobs (for builds that run out of memory)
 buildbot set <pkg> march x86-64-v3  # a different CPU level for this one package
 buildbot set <pkg> tests off        # don't run its test suite
@@ -527,7 +526,6 @@ Everything lives in `/etc/buildbot.toml`; every setting has a default, and the d
 | `tree_upstream` | none | The official tree: a git repository of build files (`https://...`, or a local directory's whole path) whose changes come into the packages taken from it. See [Following the official tree](#following-the-official-tree) |
 | `tree_key` | none | A file with the one public OpenPGP key that signs `tree_upstream`: only what it signed is taken |
 | `add_ask_over` | `25` | `buildbot add` lists and asks before it takes more packages than this from the official tree at once (a package with what it needs that the tree lacks); `--yes` takes them without asking. `0`: never asks |
-| `choices` | `[]` | What packages are built with or without, where a build file has that choice (`["x11", "-pulse"]`); `buildbot set <pkg> choices` comes after it, `buildbot show <pkg>` lists a package's |
 | `service_inits` | package-build's | The inits package-build makes a package's services for (`["dinit", "openrc"]`); `[]`: none |
 | `bus_names` | package-build's | `false`: package-build makes no names for bus-daemon from a package's D-Bus files |
 | `maintainer` | none | `buildbot new`: the name on the `# Maintainer:` line of the build files it writes. Unset: no such line |
