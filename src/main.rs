@@ -144,8 +144,8 @@ enum Cmd {
     /// another Gitea/Forgejo site, PyPI, crates.io or npm; or a direct
     /// download with --pkgver. It finds the newest release, downloads it once
     /// for its checksum and to see what builds it (Cargo, meson, CMake,
-    /// autotools, Python, Go, npm), and writes <name>/ here: package.build and
-    /// the release-check.toml that follows the same site, so buildbot keeps it
+    /// autotools, Python, Go, npm), and writes package.build and the
+    /// release-check.toml that follows the same site, so buildbot keeps it
     /// updated. --type bin repackages a GitHub project's ready-made Linux
     /// download instead (name it <name>-bin). It shows the build file and asks
     /// before adding it to the tree: y adds it, e opens it in your editor
