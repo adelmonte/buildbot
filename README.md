@@ -2,7 +2,7 @@
 
 **Your own build files, built for your CPU, updated the day upstream releases.**
 
-buildbot turns a spare machine into a build server. You keep a folder of build files on it. buildbot builds them from source, tuned for your processor, checks upstream every hour for new releases, and serves the results as a signed repo for [native](https://github.com/adelmonte/native), which your computers install and update from.
+buildbot turns a spare machine into a build server. You keep a folder of build files on it. buildbot builds them from source, tuned for your processor, checks upstream every hour for new releases, and serves the results as a signed repo for [native](https://github.com/nativelinux/native), which your computers install and update from.
 
 Everything is built for your exact CPU, only the packages you choose, and new versions arrive without waiting for anyone to package them.
 
@@ -107,7 +107,7 @@ No releases, or you want what's newer than the last one? `buildbot new foo-git <
 
 You need a Linux machine that your computers can reach over SSH and HTTP. More cores and RAM help: big packages like Firefox want 32 GB, and the first full build of a desktop takes days.
 
-The server needs `bwrap` (bubblewrap), `setpriv` and `runuser` (util-linux), `package-build` (it runs every build), `bsdtar`, `curl`, `git`, `gpg` and `jq`. It also needs [native](https://github.com/adelmonte/native) built for a CPU the server runs (`x86-64-v3` for most): buildbot uses it to set up and update the build chroot. `buildbot init` says what's missing.
+The server needs `bwrap` (bubblewrap), `setpriv` and `runuser` (util-linux), `package-build` (it runs every build), `bsdtar`, `curl`, `git`, `gpg` and `jq`. It also needs [native](https://github.com/nativelinux/native) built for a CPU the server runs (`x86-64-v3` for most): buildbot uses it to set up and update the build chroot. `buildbot init` says what's missing.
 
 **1. Install buildbot**
 
