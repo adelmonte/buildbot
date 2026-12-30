@@ -784,12 +784,13 @@ mod tests {
     }
 }
 
-/// `new --add`: show the build file, open it in the editor as often as asked,
-/// and put the directory in the tree with `buildbot add` once the answer is yes.
-pub fn review_and_add(dir: &Path, config: &Path, native_config: &Path) -> Result<bool> {
+/// `new`: show the build file, open it in the editor as often as asked,
+/// and put the directory in the tree with `buildbot add` once the answer is
+/// yes (at once with `yes`).
+pub fn review_and_add(dir: &Path, config: &Path, native_config: &Path, yes: bool) -> Result<bool> {
     use std::io::Write;
     let file = util::build_file(dir);
-    loop {
+    while !yes {
         println!("\n{}", std::fs::read_to_string(&file)?);
         print!("Add it to the tree? [y/N/e to edit] ");
         std::io::stdout().flush()?;

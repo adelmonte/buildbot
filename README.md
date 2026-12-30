@@ -25,14 +25,19 @@ $ buildbot status
 ## From a GitHub link to an installed package
 
 ```console
+$ sudo native install https://github.com/sharkdp/hexyl
+```
+
+That one line writes the build file, shows it to you, adds it to the tree, has it built, and installs it once it's published. The same in steps:
+
+```console
 $ buildbot new hexyl https://github.com/sharkdp/hexyl
 downloading https://github.com/sharkdp/hexyl/archive/refs/tags/v0.17.0.tar.gz
 hexyl: rust, 0.17.0 Apache-2.0
-written: hexyl/package.build
-read it, then: buildbot add hexyl
+(the build file)
+Add it to the tree? [y/N/e to edit] y
 
-$ buildbot add hexyl && buildbot build hexyl
-$ sudo native install hexyl
+$ buildbot build hexyl
 ```
 
 It takes the page you'd find a project on: **GitHub**, **GitLab** (gitlab.com, gitlab.freedesktop.org, gitlab.gnome.org, invent.kde.org…), **Codeberg** and other Gitea/Forgejo sites, **PyPI**, **crates.io** or **npm**, or any direct download link with `--pkgver`. It reads the newest release, its description and license, downloads it once to take the checksum and see what builds it (Cargo, meson, CMake, autotools, Python, Go or npm), and writes a clean build file in that build system's usual shape, plus the `release-check.toml` that watches the same site for new releases:
@@ -61,7 +66,7 @@ build() {
 
 No CPU flags in it: buildbot adds those when it builds, so the same build file makes a Panther Lake build for you and a generic one for anyone else. From then on buildbot watches the project and builds each new release by itself.
 
-In one go: `buildbot new hexyl <url> --add` shows the build file and asks `[y/N/e to edit]`. `e` opens it in `$VISUAL` or `$EDITOR`, `y` puts it in the tree, and nothing is left in the current directory. Leave `--add` out to keep a copy you edit and add again later.
+`e` opens the build file in `$VISUAL` or `$EDITOR` before you answer, `y` puts it in the tree, and nothing is left in the current directory. `--yes` adds it without asking. `--draft` only writes `hexyl/` here, to change at your own pace; `buildbot add hexyl` adds it later.
 
 Only a ready-made download? `buildbot new myapp-bin <github url> --type bin` repackages the release's Linux x86_64 tarball or AppImage without compiling.
 
@@ -250,7 +255,7 @@ Common tasks:
 
 | To | Run |
 |---|---|
-| Write a build file for a new program | `buildbot new <name> <project url>` |
+| Write a build file for a new program and add it | `buildbot new <name> <project url>` |
 | Package a project's newest commit | `buildbot new <name>-git <url> --git` |
 | Hold a git package at a commit, or let it go on | `buildbot pin <pkg> [commit]`, `buildbot unpin <pkg>` |
 | Add or replace a package | `buildbot add <dir>` |
@@ -557,7 +562,7 @@ Everything lives in `/etc/buildbot.toml`; every setting has a default, and the d
 | | |
 |---|---|
 | `buildbot status [--all]` | What's building, and whether anything needs you |
-| `buildbot new <name> <url> [--type <t>] [--pkgver <v>]` | Write `<name>/package.build` and its `release-check.toml` from a project page (GitHub, GitLab, Codeberg/Gitea, PyPI, crates.io, npm) or a download: build system worked out, checksum filled in. `--type bin` repackages a ready-made Linux download |
+| `buildbot new <name> <url> [--type <t>] [--pkgver <v>]` | Write a build file and its `release-check.toml` from a project page (GitHub, GitLab, Codeberg/Gitea, PyPI, crates.io, npm) or a download, show it, and add it when you say yes. `--draft` only writes `<name>/` here; `--yes` adds without asking. `--type bin` repackages a ready-made Linux download |
 | `buildbot new <name> <url> --git [--branch <b>] [--commit <c>]` | The same from a git repository's newest commit, a branch's, or one commit it stays at ([Git packages](#git-packages)) |
 | `buildbot add <dirs>` | Put package directories into the tree (from a client too) |
 | `buildbot add <name or page>` | Take a package, and what it needs, from the official tree (`tree_upstream`) |

@@ -147,8 +147,10 @@ enum Cmd {
     /// autotools, Python, Go, npm), and writes <name>/ here: package.build and
     /// the release-check.toml that follows the same site, so buildbot keeps it
     /// updated. --type bin repackages a GitHub project's ready-made Linux
-    /// download instead (name it <name>-bin). Nothing is sent anywhere: read
-    /// it, change what you like, then `buildbot add <name>`.
+    /// download instead (name it <name>-bin). It shows the build file and asks
+    /// before adding it to the tree: y adds it, e opens it in your editor
+    /// first. --draft only writes <name>/ here, to read and change; then
+    /// `buildbot add <name>`.
     New {
         name: String,
         url: String,
@@ -158,8 +160,14 @@ enum Cmd {
         /// This version, not the newest
         #[arg(long, value_name = "VERSION")]
         pkgver: Option<String>,
-        /// Where the <name>/ directory goes (default: here)
+        /// Only write <name>/, to read and change, and add it yourself later
         #[arg(long)]
+        draft: bool,
+        /// Add it without showing it or asking
+        #[arg(short, long, conflicts_with = "draft")]
+        yes: bool,
+        /// Where --draft writes the <name>/ directory (default: here)
+        #[arg(long, value_name = "DIR")]
         into: Option<PathBuf>,
         /// Package the newest commit of the git repository, not a release, and follow it
         #[arg(long, conflicts_with = "pkgver")]
@@ -170,8 +178,8 @@ enum Cmd {
         /// Stay at this commit or tag (implies --git; see `buildbot unpin`)
         #[arg(long, conflicts_with = "pkgver")]
         commit: Option<String>,
-        /// Show the build file, let you edit it, and put it in the tree when you say yes; nothing is left here
-        #[arg(long, conflicts_with = "into")]
+        /// What `buildbot new` does now anyway
+        #[arg(long, hide = true)]
         add: bool,
     },
     /// Take the official tree's changes to a package, and settle the ones that wait
@@ -643,21 +651,22 @@ fn real_main() -> Result<()> {
     if let Cmd::Completions = &cli.cmd {
         return write_completions();
     }
-    if let Cmd::New { name, url, kind, pkgver, into, git, branch, commit, add } = &cli.cmd {
-        if *add && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-            bail!("--add asks before adding, and there is no terminal to ask on: leave it out and run `buildbot add` yourself");
+    if let Cmd::New { name, url, kind, pkgver, draft, yes, into, git, branch, commit, .. } = &cli.cmd {
+        let draft = *draft || into.is_some();
+        if !draft && !*yes && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            bail!("there is no terminal to ask on before adding it: --yes adds it without asking, --draft only writes it");
         }
-        let scratch = std::env::temp_dir().join(format!("buildbot-new-add-{}", std::process::id()));
-        let into = if *add { scratch.clone() } else { into.clone().unwrap_or_else(new::default_into) };
+        let scratch = std::env::temp_dir().join(format!("buildbot-new-{}", std::process::id()));
+        let into = if draft { into.clone().unwrap_or_else(new::default_into) } else { scratch.clone() };
         let opts = new::Opts { name: name.clone(), url: url.clone(), kind: kind.clone(), version: pkgver.clone(), git: *git || branch.is_some() || commit.is_some(), branch: branch.clone(), commit: commit.clone(), into, maintainer: Config::load(&cli.config).map(|c| c.maintainer).unwrap_or_default() };
         let dir = new::run(&opts)?;
-        if !*add {
+        if draft {
             println!("written: {}\nread it, then: buildbot add {}", util::build_file(&dir).display(), dir.display());
             return Ok(());
         }
-        let added = new::review_and_add(&dir, &cli.config, &cli.native_config);
+        let added = new::review_and_add(&dir, &cli.config, &cli.native_config, *yes);
         match &added {
-            Ok(true) | Ok(false) => util::remove_dir(&scratch)?,
+            Ok(_) => util::remove_dir(&scratch)?,
             Err(_) => eprintln!("buildbot: the build file is kept in {}", dir.display()),
         }
         return added.map(|_| ());
