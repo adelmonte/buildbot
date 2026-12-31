@@ -565,6 +565,8 @@ fn flags_for(cfg: &Config, pkg: &Pkg, no_lto: bool, no_rust_cpu: bool) -> String
         // The host can't run target code: skip test suites.
         s += "BUILDENV=(\"${BUILDENV[@]/#check/!check}\")\n";
     }
+    // Build files with a profile-guided build look at NATIVE_PGO.
+    s += &format!("export NATIVE_PGO={}\n", u8::from(o.pgo.unwrap_or(cfg.pgo)));
     // Stock flags: the generic base ones, for packages that misbehave when tuned.
     if stock {
         return s;
@@ -574,7 +576,7 @@ fn flags_for(cfg: &Config, pkg: &Pkg, no_lto: bool, no_rust_cpu: bool) -> String
     let generic = march == "generic" || march == "x86-64";
     // x86-64-v2/v3/v4 are ISA levels, valid for -march but not -mtune.
     let mtune = if march.starts_with("x86-64") { "generic" } else { march.as_str() };
-    let o3 = cfg.opt_level == "-O3";
+    let level = o.opt_level.as_deref().unwrap_or(&cfg.opt_level);
     if !generic {
         // C, C++ and Fortran: swap the generic target for ours.
         for var in ["CFLAGS", "CXXFLAGS", "FFLAGS", "FCFLAGS"] {
@@ -594,8 +596,8 @@ fn flags_for(cfg: &Config, pkg: &Pkg, no_lto: bool, no_rust_cpu: bool) -> String
     }
     // With LTO, GCC drops function alignment: put it back.
     s += "LTOFLAGS=\"$LTOFLAGS -falign-functions=32\"\n";
-    if !cfg.extra_cflags.is_empty() {
-        s += &format!("CFLAGS=\"$CFLAGS {e}\"\nCXXFLAGS=\"$CXXFLAGS {e}\"\n", e = cfg.extra_cflags);
+    for e in [&cfg.extra_cflags, &o.extra_flags].into_iter().filter(|e| !e.is_empty()) {
+        s += &format!("CFLAGS=\"$CFLAGS {e}\"\nCXXFLAGS=\"$CXXFLAGS {e}\"\n");
     }
     if !cfg.frame_pointers {
         // The base flags keep frame pointers for profiling (~1-2% slower).
@@ -607,11 +609,13 @@ fn flags_for(cfg: &Config, pkg: &Pkg, no_lto: bool, no_rust_cpu: bool) -> String
     if !cfg.perf_cflags.is_empty() {
         s += &format!("CFLAGS=\"$CFLAGS {p}\"\nCXXFLAGS=\"$CXXFLAGS {p}\"\n", p = cfg.perf_cflags);
     }
-    if o3 {
+    if level != "-O2" {
         for var in ["CFLAGS", "CXXFLAGS", "FFLAGS", "FCFLAGS"] {
-            s += &format!("{var}=\"${{{var}/-O2/-O3}}\"\n");
+            s += &format!("{var}=\"${{{var}/-O2/{level}}}\"\n");
         }
-        s += "RUSTFLAGS=\"$RUSTFLAGS -C opt-level=3\"\n";
+        if let Some(rust) = level.strip_prefix("-O").filter(|l| ["1", "3", "s"].contains(l)) {
+            s += &format!("RUSTFLAGS=\"$RUSTFLAGS -C opt-level={rust}\"\n");
+        }
     }
     if !generic {
         let rust_cpu = if host_tool || o.march.is_some() { march.as_str() } else { cfg.rust_cpu() };
@@ -2509,6 +2513,25 @@ mod tests {
         assert!(!f.contains("-march") && !f.contains("!check"));
         let o2 = Config { opt_level: "-O2".into(), ..panther() };
         assert!(!flags_for(&o2, &pkg(&[], None), false, false).contains("${CFLAGS/-O2/-O3}"));
+    }
+
+    #[test]
+    fn flags_per_package() {
+        let cfg = panther();
+        let mut p = pkg(&[], None);
+        assert!(flags_for(&cfg, &p, false, false).contains("export NATIVE_PGO=1"));
+        p.settings.opt_level = Some("-Os".into());
+        p.settings.extra_flags = "-fno-plt".into();
+        p.settings.pgo = Some(false);
+        let f = flags_for(&cfg, &p, false, false);
+        assert!(f.contains("${CFLAGS/-O2/-Os}") && f.contains("opt-level=s") && !f.contains("-O2/-O3"));
+        assert!(f.contains("CFLAGS=\"$CFLAGS -fno-plt\"") && f.contains("export NATIVE_PGO=0"));
+        let off = Config { pgo: false, ..panther() };
+        let mut q = pkg(&[], None);
+        assert!(flags_for(&off, &q, false, false).contains("export NATIVE_PGO=0"));
+        q.settings.pgo = Some(true);
+        q.settings.stock_flags = true;
+        assert!(flags_for(&off, &q, false, false).contains("export NATIVE_PGO=1"));
     }
 
     #[test]

@@ -399,6 +399,9 @@ Without editing the build file:
 ```bash
 buildbot set <pkg> flags stock      # the base flags as is (some packages misbehave when tuned)
 buildbot set <pkg> lto off          # no link-time optimisation
+buildbot set <pkg> opt-level -O2    # its own optimisation level (-O1, -O2, -O3, -Os)
+buildbot set <pkg> extra-flags "-fno-plt"  # added to its CFLAGS and CXXFLAGS
+buildbot set <pkg> pgo off          # skip its build file's profile-guided build
 buildbot set <pkg> jobs 4           # fewer parallel jobs (for builds that run out of memory)
 buildbot set <pkg> march x86-64-v3  # a different CPU level for this one package
 buildbot set <pkg> tests off        # don't run its test suite
@@ -524,6 +527,7 @@ Everything lives in `/etc/buildbot.toml`; every setting has a default, and the d
 | `host_can_run_target` | `true` | Whether the server can run code built for `march`. If not, test suites are skipped and build tools are built for `host_march` |
 | `host_march` | `x86-64-v3` | What the server itself can run |
 | `opt_level` | `-O3` | Or `-O2` (a few packages miscompile with `-O3`) |
+| `pgo` | `true` | Profile-guided builds where a build file has one (Firefox, Python, GCC...): the package is built twice, with a workload run in between, for a faster program and a longer build. Build files read it as `NATIVE_PGO` (`1` or `0`) |
 | `check_interval_secs` | `3600` | How often the daemon runs a cycle |
 | `build_hours` | any time | The daemon starts builds only inside this window of the day, in local time: `"22:00-07:00"` (past midnight) or `"09:00-17:00"`. A build that is running always finishes, the checks for new releases keep running, and commands you run by hand (`buildbot build`, `retry`, `bump`, `host`, `verify`, the queue) ignore it. Outside the window `buildbot status` says `waiting · builds start at 22:00` |
 | `on_battery` | `build` | `"wait"`: the daemon starts no build while the machine runs on battery (`buildbot status`: `waiting · on battery`). Like `build_hours`: a running build finishes, checks keep running, commands run by hand ignore it |

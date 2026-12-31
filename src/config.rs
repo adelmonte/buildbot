@@ -152,6 +152,10 @@ pub struct Config {
     /// "-O3" or "-O2" (the base flags'). A few packages misbehave with -O3:
     /// `buildbot set <pkg> flags stock` for those.
     pub opt_level: String,
+    /// Profile-guided builds, where a build file has one (Firefox, Python...):
+    /// they build twice and run a workload between. `buildbot set <pkg> pgo`
+    /// overrides it for one package.
+    pub pgo: bool,
     /// GOAMD64 level for Go builds ("" = leave Go alone). Panther Lake: v3.
     pub goamd64: String,
     /// Extra speed flags for tuned builds.
@@ -289,6 +293,7 @@ impl Default for Config {
             silence_timeout_secs: 4 * 3600,
             build_timeout_secs: 0,
             opt_level: "-O3".into(),
+            pgo: true,
             goamd64: "v3".into(),
             perf_cflags: "-fno-semantic-interposition".into(),
             frame_pointers: false,

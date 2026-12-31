@@ -412,6 +412,9 @@ enum Cmd {
     ///   lto     on | off | default
     ///   rust-cpu  off (no Rust target-cpu) | default
     ///   flags   stock (the base flags as is) | tuned
+    ///   opt-level  -O1 | -O2 | -O3 | -Os | default (the config's opt_level)
+    ///   extra-flags  "-fno-foo -fbar" (added to CFLAGS and CXXFLAGS) | none
+    ///   pgo     on | off | default (the config's pgo: a build file's profile-guided build)
     ///   tests   off (never run check()) | default
     ///   jobs    a number, or default (for builds that run out of memory)
     ///   alone   on | off (with parallel_builds: nothing else builds beside it)
@@ -1130,6 +1133,13 @@ fn run(cfg: Config, cmd: Cmd) -> Result<()> {
                     ("rust-cpu", "on" | "default") => o.rust_cpu = None,
                     ("flags", "stock") => o.stock_flags = true,
                     ("flags", "tuned") => o.stock_flags = false,
+                    ("opt-level", "default") => o.opt_level = None,
+                    ("opt-level", l @ ("-O1" | "-O2" | "-O3" | "-Os")) => o.opt_level = Some(l.into()),
+                    ("extra-flags", "none") => o.extra_flags.clear(),
+                    ("extra-flags", f) => o.extra_flags = f.trim().into(),
+                    ("pgo", "on") => o.pgo = Some(true),
+                    ("pgo", "off") => o.pgo = Some(false),
+                    ("pgo", "default") => o.pgo = None,
                     ("tests", "off") => o.tests = Some(false),
                     ("tests", "on" | "default") => o.tests = None,
                     ("jobs", "default") => o.jobs = None,
@@ -1425,13 +1435,15 @@ fn edit_settings(cfg: &Config, pkg: &str, f: impl Fn(&mut settings::Settings) ->
     f(&mut o)?;
     o.write(&p.dir)?;
     println!(
-        "{}: policy={} march={} lto={} rust-cpu={} flags={} tests={} jobs={} prereleases={}",
+        "{}: policy={} march={} lto={} rust-cpu={} flags={} opt-level={} pgo={} tests={} jobs={} prereleases={}",
         p.base,
         o.policy,
         o.march.as_deref().unwrap_or("default"),
         o.lto.map(|l| if l { "on" } else { "off" }).unwrap_or("default"),
         if o.rust_cpu == Some(false) { "off" } else { "default" },
         if o.stock_flags { "stock" } else { "tuned" },
+        o.opt_level.as_deref().unwrap_or("default"),
+        o.pgo.map(|p| if p { "on" } else { "off" }).unwrap_or("default"),
         if o.tests == Some(false) { "off" } else { "default" },
         o.jobs.map(|j| j.to_string()).unwrap_or("default".into()),
         if o.prereleases { "on" } else { "off" }
@@ -1489,6 +1501,15 @@ fn list(cfg: &Config, untested: bool) -> Result<()> {
         }
         if p.settings.lto == Some(false) {
             notes.push("no-lto".into());
+        }
+        if let Some(l) = &p.settings.opt_level {
+            notes.push(l.clone());
+        }
+        if !p.settings.extra_flags.is_empty() {
+            notes.push(format!("flags+={}", p.settings.extra_flags));
+        }
+        if let Some(pgo) = p.settings.pgo {
+            notes.push(if pgo { "pgo".into() } else { "no-pgo".into() });
         }
         if p.settings.rust_cpu == Some(false) {
             notes.push("no-rust-cpu".into());

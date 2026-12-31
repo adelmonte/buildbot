@@ -33,6 +33,16 @@ pub struct Settings {
     /// that crash when tuned.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stock_flags: bool,
+    /// "-O1", "-O2", "-O3" or "-Os" in place of the config's opt_level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opt_level: Option<String>,
+    /// Added to CFLAGS and CXXFLAGS after the config's extra_cflags.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub extra_flags: String,
+    /// `false` = no profile-guided build where the build file has one, `true` =
+    /// one even with the config's pgo off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pgo: Option<bool>,
     /// `false` = never run check(): for a test suite that fails in the build
     /// chroot (no network, no terminal) while the package itself is fine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
