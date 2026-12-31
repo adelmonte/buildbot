@@ -47,6 +47,21 @@ pub struct Held {
     /// Why each of `failed` failed, for `buildbot status`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub why: BTreeMap<String, String>,
+    /// The build files `failed` had then: one that changed is reason enough
+    /// to try again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ids: BTreeMap<String, String>,
+    /// Those of `failed` that don't build without the new version either.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub already: Vec<String>,
+}
+
+impl Held {
+    /// Was the build file of a package that failed changed since (`now` has
+    /// the tree's, by package), or the package dropped?
+    pub fn failed_edited(&self, now: impl Fn(&str) -> Option<String>) -> bool {
+        self.ids.iter().any(|(b, id)| now(b).as_ref() != Some(id))
+    }
 }
 
 /// A release check that fails, check after check.
@@ -351,5 +366,20 @@ pub fn ago(at: u64) -> String {
         120..=7199 => format!("{}m ago", s / 60),
         7200..=172799 => format!("{}h ago", s / 3600),
         _ => format!("{}d ago", s / 86400),
+    }
+}
+
+#[cfg(test)]
+mod held_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_packages_edit_ends_the_hold() {
+        let h = Held { ids: [("nodejs".to_string(), "a1".to_string())].into(), ..Default::default() };
+        assert!(!h.failed_edited(|_| Some("a1".into())));
+        assert!(h.failed_edited(|_| Some("b2".into())));
+        assert!(h.failed_edited(|_| None));
+        // A hold from before this was kept says nothing.
+        assert!(!Held::default().failed_edited(|_| None));
     }
 }

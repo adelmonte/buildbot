@@ -2054,17 +2054,19 @@ pub fn unserviced(files: &[PathBuf], dirs: &[String]) -> Vec<String> {
 
 /// A local patch that GNU patch found already applied ("Reversed (or
 /// previously applied) patch detected"): upstream merged it. Which one is
-/// told by the usual "Applying patch X" line before it. Returns the build file
-/// without it in source=() and its checksums, and the patch's name; None
-/// unless that's unambiguous (one source array, the name nowhere else).
+/// told by the usual "Applying patch X" line before it, or by there being
+/// only one. Returns the build file without it in source=(), its checksums
+/// and the `patch` lines that apply it, and the patch's name; None unless
+/// that's unambiguous (one source array, the name nowhere else).
 fn drop_merged_patch(log: &str, pkgbuild: &str) -> Option<(String, String)> {
     let at = log.find("Reversed (or previously applied) patch detected")?;
-    let name = log[..at].lines().rev().find_map(|l| {
+    let told = log[..at].lines().rev().find_map(|l| {
         let rest = &l[l.find("Applying patch ")? + "Applying patch ".len()..];
         let n = rest.split_whitespace().next()?.trim_end_matches("...").trim_matches(['\'', '"']);
         n.rsplit('/').next().map(String::from)
-    })?;
-    if !(name.ends_with(".patch") || name.ends_with(".diff")) || pkgbuild.contains("source+=") || pkgbuild.contains("source_") {
+    });
+    let is_patch = |n: &str| n.ends_with(".patch") || n.ends_with(".diff");
+    if told.as_ref().is_some_and(|n| !is_patch(n)) || pkgbuild.contains("source+=") || pkgbuild.contains("source_") {
         return None;
     }
     // The array starting at `head` (e.g. "sha256sums=("): its byte range
@@ -2098,13 +2100,21 @@ fn drop_merged_patch(log: &str, pkgbuild: &str) -> Option<(String, String)> {
     };
     let (_, srcs) = array(pkgbuild, "source=(")?;
     let unquote = |t: &str| t.trim_matches(['\'', '"']).to_string();
+    let name = match told {
+        Some(n) => n,
+        None => {
+            let mut patches = srcs.iter().map(|&(a, b)| unquote(&pkgbuild[a..b])).filter(|e| is_patch(e));
+            let only = patches.next().filter(|e| !e.contains(['$', '/', ':']))?;
+            if patches.next().is_some() {
+                return None;
+            }
+            only
+        }
+    };
     let idx = srcs.iter().position(|&(a, b)| {
         let e = unquote(&pkgbuild[a..b]);
         e == name || e.rsplit("::").next() == Some(&name)
     })?;
-    if pkgbuild.matches(name.as_str()).count() != 1 {
-        return None;
-    }
     // Cut entry `idx` of each array, back to front so ranges stay valid.
     let mut cuts = vec![srcs[idx]];
     for head in ["b2sums=(", "sha512sums=(", "sha384sums=(", "sha256sums=(", "sha224sums=(", "sha1sums=(", "md5sums=(", "cksums=("] {
@@ -2123,7 +2133,35 @@ fn drop_merged_patch(log: &str, pkgbuild: &str) -> Option<(String, String)> {
         let a = if text[..a].ends_with('\n') && !text[..a].trim_end().ends_with('(') { a - 1 } else { a };
         text.replace_range(a..b, "");
     }
+    let text = without_patch_lines(&text, &name)?;
     Some((text, name))
+}
+
+/// A build file without the lines that only apply patch `name`, and without
+/// prepare() if that was all it did. None when the name is on any other line,
+/// or when such a line can't go by itself.
+fn without_patch_lines(text: &str, name: &str) -> Option<String> {
+    let mut lines: Vec<&str> = text.lines().collect();
+    let blank = |l: &str| l.trim().is_empty() || l.trim().starts_with('#');
+    while let Some(i) = lines.iter().position(|l| l.contains(name)) {
+        let l = lines[i].trim();
+        let reversed = l.split_whitespace().any(|w| w == "--reverse" || w.starts_with('-') && !w.starts_with("--") && w.contains('R'));
+        if !l.starts_with("patch ") || reversed || l.contains([';', '&', '|', '`', '\\']) || l.contains("$(") || i > 0 && lines[i - 1].ends_with('\\') {
+            return None;
+        }
+        let before = lines[..i].iter().rposition(|l| !blank(l))?;
+        let after = i + 1 + lines[i + 1..].iter().position(|l| !blank(l))?;
+        let opens = lines[before].trim();
+        if opens == "prepare() {" && lines[after] == "}" {
+            let end = after + 1 + usize::from(lines.get(after + 1).is_some_and(|l| l.trim().is_empty()));
+            lines.drain(before..end);
+        } else if opens.ends_with('{') || opens.ends_with('(') || opens.split_whitespace().last().is_some_and(|w| ["then", "do", "else"].contains(&w)) {
+            return None;
+        } else {
+            lines.remove(i);
+        }
+    }
+    Some(lines.join("\n") + if text.ends_with('\n') { "\n" } else { "" })
 }
 
 /// Package paths (globs) of `unserviced`'s units ("x.timer (/usr/bin/x)"):
@@ -2301,6 +2339,28 @@ mod tests {
         assert!(text.contains("sha256sums=('aaa'\n            'ccc')"), "{text}");
         // Named again in prepare(): not ours to drop.
         assert!(super::drop_merged_patch(log, &pkgbuild.replace("*.patch", "0001-fix.patch")).is_none());
+    }
+
+    #[test]
+    fn merged_patch_dropped_with_its_line() {
+        let log = "patching file meson.build\nReversed (or previously applied) patch detected!  Skipping patch.\n";
+        let pkgbuild = "pkgname=x\nsource=(\n  \"git+https://e.org/x.git#tag=${pkgver}\"\n  x-sysusers.patch)\nsha256sums=('aaa'\n            'bbb')\n\nprepare() {\n  patch -d X -Np1 < \"$srcdir/x-sysusers.patch\"\n}\n\nbuild() {\n  make\n}\n";
+        let (text, name) = super::drop_merged_patch(log, pkgbuild).unwrap();
+        assert_eq!(name, "x-sysusers.patch");
+        assert_eq!(text, "pkgname=x\nsource=(\n  \"git+https://e.org/x.git#tag=${pkgver}\")\nsha256sums=('aaa')\n\nbuild() {\n  make\n}\n");
+        // prepare() does more: only the line goes.
+        let more = pkgbuild.replace("prepare() {\n", "prepare() {\n  cd X\n");
+        assert!(super::drop_merged_patch(log, &more).unwrap().0.contains("prepare() {\n  cd X\n}\n"));
+        // Lines that can't go by themselves, and a patch taken back out.
+        for with in ["  true && patch -Np1 -i ../", "  patch -Rp1 -i ../", "  patch -Np1 \\\n    -i ../"] {
+            let other = pkgbuild.replace("  patch -d X -Np1 < \"$srcdir/", with).replace(".patch\"\n}", ".patch\n}");
+            assert!(super::drop_merged_patch(log, &other).is_none(), "{other}");
+        }
+        let cond = pkgbuild.replace("  patch -d", "  if true; then\n  patch -d").replace(".patch\"\n}", ".patch\"\n  fi\n}");
+        assert!(super::drop_merged_patch(log, &cond).is_none());
+        // Two patches and no word on which.
+        let two = pkgbuild.replace("x-sysusers.patch)", "x-sysusers.patch\n  y.patch)").replace("'bbb')", "'bbb'\n            'ccc')");
+        assert!(super::drop_merged_patch(log, &two).is_none());
     }
 
     #[test]

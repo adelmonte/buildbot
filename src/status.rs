@@ -394,6 +394,7 @@ fn report(cfg: &Config, all: bool, needs_only: bool) -> Result<()> {
                 // they didn't break.
                 let (own, untried) = split_failed(&tree, &prov, b, &h.failed, &h.why);
                 let what = match h.reason.strip_suffix(" failed, the run stopped there") {
+                    Some(f) if h.already.iter().any(|a| a == f) => format!("{} waits for {f}, which doesn't build without it either", h.upstream),
                     Some(f) if f == b => format!("{} doesn't build yet", h.upstream),
                     Some(f) => format!("{} breaks {f} (the rebuild stopped there)", h.upstream),
                     None if own.iter().any(|f| f == b) => format!("{} doesn't build yet", h.upstream),

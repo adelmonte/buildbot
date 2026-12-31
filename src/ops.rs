@@ -2467,6 +2467,8 @@ fn stage_set(
                 at: util::now(),
                 pkgbuild: commits.get(&b).cloned().unwrap_or_default(),
                 why: why.clone(),
+                ids: failed.iter().filter(|f| **f != b).filter_map(|f| Some((f.clone(), commits.get(f)?.clone()))).collect(),
+                already: vec![],
             });
         }
         if bumps.is_empty() {
@@ -2509,7 +2511,7 @@ fn stage_set(
             return Ok(false);
         }
     };
-    let StageRun { failed, built, versions, why, logs, lost } = run;
+    let StageRun { failed, built, versions, why, logs, lost, broke } = run;
     let sdir = cfg.staging();
 
     // 5. All or nothing; related bumps: all that built, when that's safe.
@@ -2591,9 +2593,56 @@ fn stage_set(
             format!("{} of {} failed", failed.len(), set.len())
         };
         hold(state, failed.clone(), reason, why, &logs);
+        util::remove_dir(&sdir)?;
+        // The hold stands whatever comes of this.
+        if let Some(b) = broke {
+            state.save(cfg)?;
+            if fails_already(cfg, &b)? {
+                for v in bumps.keys() {
+                    if let Some(h) = &mut state.pkg(v).held_major {
+                        h.already = vec![b.clone()];
+                    }
+                }
+            }
+        }
     }
     util::remove_dir(&sdir)?;
     Ok(ok || rest)
+}
+
+/// Does a package that failed in a staging run fail as the tree has it too,
+/// against what is published now? Then the new release didn't break it. An
+/// error or network trouble says nothing, and counts as no.
+fn fails_already(cfg: &Config, base: &str) -> Result<bool> {
+    println!("  building {base} without the new version, to see whether that broke it");
+    let run = || -> Result<Result<build::Built, build::Failed>> {
+        let ch = main_chroot(cfg)?;
+        let tree = Tree::load(cfg)?;
+        build::build(cfg, &ch, tree.pkgs.get(base).context("it is not in the tree")?)
+    };
+    match run() {
+        Ok(Ok(b)) => {
+            for f in &b.files {
+                let _ = std::fs::remove_file(f);
+                let _ = std::fs::remove_file(format!("{}.sig", f.display()));
+            }
+            println!("    it builds: the new version breaks it");
+            Ok(false)
+        }
+        Ok(Err(f)) if f.reason == build::STOPPED => bail!(build::STOPPED),
+        Ok(Err(f)) if f.transient => {
+            println!("    can't tell: {}", f.reason);
+            Ok(false)
+        }
+        Ok(Err(f)) => {
+            println!("    it fails without it too: {} (log: {})", f.reason, f.log.display());
+            Ok(true)
+        }
+        Err(e) => {
+            println!("    can't tell: {e:#}");
+            Ok(false)
+        }
+    }
 }
 
 /// What a failed staging run built, kept so the next attempt at the same
@@ -2741,6 +2790,9 @@ struct StageRun {
     logs: BTreeMap<String, String>,
     /// It stopped at a failure: nothing of it could be published any more.
     lost: bool,
+    /// The package that stopped it, when that only was rebuilt for the new
+    /// version and its build itself failed.
+    broke: Option<String>,
 }
 
 /// Staging steps 2-4: a copy of the main chroot with the staging repo on top,
@@ -2766,7 +2818,7 @@ fn stage_build(cfg: &Config, set: &BTreeSet<String>, smoke: bool, seed: &[PathBu
     let tree = Tree::load(cfg)?;
     let prov = tree.providers();
     let (order, _) = tree.build_order(set);
-    let mut run = StageRun { failed: vec![], built: vec![], versions: BTreeMap::new(), why: BTreeMap::new(), logs: BTreeMap::new(), lost: false };
+    let mut run = StageRun { failed: vec![], built: vec![], versions: BTreeMap::new(), why: BTreeMap::new(), logs: BTreeMap::new(), lost: false, broke: None };
     // Before hours of builds: can every one of them install what it needs?
     let unmet = unmet_deps(cfg, &ch, &tree, &order);
     if !unmet.is_empty() {
@@ -2842,6 +2894,7 @@ fn stage_build(cfg: &Config, set: &BTreeSet<String>, smoke: bool, seed: &[PathBu
                         println!("  nothing of this run can be published now: not building the other {left}");
                     }
                     run.lost = true;
+                    run.broke = (!f.transient && !bumps.is_empty() && !bumps.contains_key(b)).then(|| b.clone());
                     break;
                 }
             }

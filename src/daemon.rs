@@ -172,10 +172,13 @@ pub fn cycle(cfg: &Config, daemon: bool) -> Result<()> {
             let old = st.bump_failed.as_ref().map(|f| f.pkgbuild.clone())
                 .or(st.held_major.as_ref().map(|h| h.pkgbuild.clone()))
                 .unwrap_or_default();
-            if now == old {
+            let other = blocked_held
+                && st.held_major.as_ref().is_some_and(|h| h.failed_edited(|b| tree.pkgs.get(b).map(|p| util::pkgbuild_id(&p.dir))));
+            if now == old && !other {
                 continue;
             }
-            println!("{}: build file edited since the last failure, retrying", c.base);
+            let whose = if now == old { "a build file that failed with it was" } else { "build file" };
+            println!("{}: {whose} edited since the last failure, retrying", c.base);
         }
         taken_before.insert(c.base.clone(), state.pkg(&c.base).updated_at);
         state.pkg(&c.base).updated_at = util::now();
