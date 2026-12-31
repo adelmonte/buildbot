@@ -35,6 +35,7 @@ host_march = "x86-64-v3"
 # always_stage = ["python", "perl", "ruby", "lua*", "ocaml", "ghc", "boost"]
 
 opt_level = "-O3"              # or "-O2" (a few packages miscompile with -O3)
+pgo = true                     # profile-guided builds where a build file has one (Firefox, Python, GCC...)
 goamd64 = "v3"                 # Go's CPU level; "" leaves Go alone
 extra_cflags = ""              # e.g. for old C code that newer GCC rejects:
 # extra_cflags = "-Wno-error=incompatible-pointer-types -Wno-error=discarded-qualifiers -Wno-error=implicit-function-declaration"
